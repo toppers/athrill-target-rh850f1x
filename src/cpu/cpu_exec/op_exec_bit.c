@@ -529,12 +529,11 @@ static int op_exec_schlr_9(TargetCoreType *cpu, uint32 search_bitval, bool searc
 				count + 1));
 	}
 
-	//CY 最後にビット（search_bitval）が見つかったとき 1，そうでないとき 0
 	if (count == 31) {
 		CPU_SET_CY(&cpu->reg);
 	}
 	else {
-		CPU_SET_CY(&cpu->reg);
+		CPU_CLR_CY(&cpu->reg);
 	}
 
 	CPU_CLR_OV(&cpu->reg);

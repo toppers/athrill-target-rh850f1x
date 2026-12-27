@@ -95,30 +95,30 @@ int op_exec_loop_7(TargetCoreType *cpu)
 	sint32 reg1 = cpu->decoded_code->type7.reg1;
 	uint32 disp = 0;
 	uint32 reg1_data = cpu->reg.r[reg1];
-	uint32 result;
-	uint32 add_data = 0xFFFFFFFF;
-	sint32 pc;
+	uint32 result = reg1_data - 1U;
+	uint32 pc;
 
-	result = reg1_data + add_data;
 	if (result == 0) {
 		pc = cpu->reg.pc + 4;
-		CPU_CLR_CY(&cpu->reg);
 	}
 	else {
-		/*
-		 * 15 ビット・イミーディエトを 1 ビット論理左シフトしてワード長までゼロ拡張した結果を現
-		 * 在の PC から減算した値を PC に設定し，制御を移します。
-		 */
-		disp = op_zero_extend(16, (cpu->decoded_code->type7.disp << 1U));
-		pc = cpu->reg.pc - ((sint32)disp);
-
-		/*
-		 * 汎用レジスタ reg1 の内容に対しては，−1（0xFFFFFFFF）を加算します。キャリー・フラグ
-		 * の更新は SUB 命令ではなく，ADD 命令と同一の動作となります
-		 */
-		op_chk_and_set_carry(&cpu->reg, reg1_data, add_data);
+		disp = (cpu->decoded_code->type7.disp << 1U) & 0xffffU;
+		pc = cpu->reg.pc - disp;
 	}
-	op_chk_and_set_overflow(&cpu->reg, reg1_data, add_data);
+
+	/* Flags for adding -1 to the original counter. */
+	if (reg1_data != 0) {
+		CPU_SET_CY(&cpu->reg);
+	}
+	else {
+		CPU_CLR_CY(&cpu->reg);
+	}
+	if (reg1_data == 0x80000000U) {
+		CPU_SET_OV(&cpu->reg);
+	}
+	else {
+		CPU_CLR_OV(&cpu->reg);
+	}
 	op_chk_and_set_zero(&cpu->reg, result);
 	op_chk_and_set_sign(&cpu->reg, result);
 

@@ -225,7 +225,7 @@ int op_exec_sxb(TargetCoreType *cpu)
 static void op_chk_and_set_shl_carry(CpuRegisterType *cpu, uint32 data, uint32 sh)
 {
 	if (sh > 0) {
-		if ( data & (1 << (32 - sh)) ) {
+		if ( data & (1U << (32 - sh)) ) {
 			CPU_SET_CY(cpu);
 		}
 		else {
@@ -540,8 +540,8 @@ int op_exec_shl_11(TargetCoreType *cpu)
 
 	CPU_CLR_OV(&cpu->reg);
 	op_chk_and_set_shl_carry(&cpu->reg, reg2_data, reg1_data);
-	op_chk_and_set_zero(&cpu->reg, cpu->reg.r[reg2]);
-	op_chk_and_set_sign(&cpu->reg, cpu->reg.r[reg2]);
+	op_chk_and_set_zero(&cpu->reg, result);
+	op_chk_and_set_sign(&cpu->reg, result);
 
 	cpu->reg.pc += 4;
 
@@ -581,8 +581,8 @@ int op_exec_shr_11(TargetCoreType *cpu)
 
 	CPU_CLR_OV(&cpu->reg);
 	op_chk_and_set_shr_carry(&cpu->reg, reg2_data, reg1_data);
-	op_chk_and_set_zero(&cpu->reg, cpu->reg.r[reg2]);
-	op_chk_and_set_sign(&cpu->reg, cpu->reg.r[reg2]);
+	op_chk_and_set_zero(&cpu->reg, result);
+	op_chk_and_set_sign(&cpu->reg, result);
 
 	cpu->reg.pc += 4;
 
@@ -611,7 +611,11 @@ int op_exec_sar_11(TargetCoreType *cpu)
 	reg2_data = cpu->reg.r[reg2];
 	reg1_data = (cpu->reg.r[reg1] & 0x0000001F);
 
+	/* Fill the vacated bits for a negative operand using unsigned shifts. */
 	result = reg2_data >> reg1_data;
+	if (reg2_data & 0x80000000U) {
+		result |= ~(0xffffffffU >> reg1_data);
+	}
 	DBG_PRINT((DBG_EXEC_OP_BUF(), DBG_EXEC_OP_BUF_LEN(), "0x%x: SAR r%d(0x%x), r%d(0x%x), r%d(0x%x):0x%x\n",
 			cpu->reg.pc,
 			reg1, cpu->reg.r[reg1],
@@ -623,8 +627,8 @@ int op_exec_sar_11(TargetCoreType *cpu)
 
 	CPU_CLR_OV(&cpu->reg);
 	op_chk_and_set_shr_carry(&cpu->reg, reg2_data, reg1_data);
-	op_chk_and_set_zero(&cpu->reg, cpu->reg.r[reg2]);
-	op_chk_and_set_sign(&cpu->reg, cpu->reg.r[reg2]);
+	op_chk_and_set_zero(&cpu->reg, result);
+	op_chk_and_set_sign(&cpu->reg, result);
 
 	cpu->reg.pc += 4;
 
@@ -669,7 +673,7 @@ int op_exec_hsh_12(TargetCoreType *cpu)
 
 	cpu->reg.r[reg3] = cpu->reg.r[reg2];
 
-	cpu->reg.pc += 2;
+	cpu->reg.pc += 4;
 	return 0;
 }
 int op_exec_hsw_12(TargetCoreType *cpu)
@@ -677,7 +681,7 @@ int op_exec_hsw_12(TargetCoreType *cpu)
 	uint32 reg2 = cpu->decoded_code->type12.reg2;
 	uint32 reg3 = cpu->decoded_code->type12.reg3;
 	uint32 result_half_up = (cpu->reg.r[reg2] & 0xFFFF0000) >> 16U;
-	uint32 result_half_dw = (cpu->reg.r[reg2] & 0x0000FFFF) << 16U;
+	uint32 result_half_dw = (cpu->reg.r[reg2] & 0x0000FFFFU) << 16U;
 	uint32 result = (result_half_dw | result_half_up);
 
 	/*
@@ -717,7 +721,7 @@ int op_exec_hsw_12(TargetCoreType *cpu)
 
 	cpu->reg.r[reg3] = result;
 
-	cpu->reg.pc += 2;
+	cpu->reg.pc += 4;
 	return 0;
 }
 
@@ -774,7 +778,7 @@ int op_exec_bsh_12(TargetCoreType *cpu)
 
 	cpu->reg.r[reg3] = result;
 
-	cpu->reg.pc += 2;
+	cpu->reg.pc += 4;
 	return 0;
 }
 int op_exec_bsw_12(TargetCoreType *cpu)
@@ -797,7 +801,7 @@ int op_exec_bsw_12(TargetCoreType *cpu)
 	 * そうでないとき 0
 	 * OV 0
 	 * S 演算結果のワード・データの MSB が 1 のとき 1，そうでないとき 0
-	 * Z 演算結果の下位ハーフワード・データが 0 のとき 1，そうでないとき 0
+	 * Z 演算結果のワード・データが 0 のとき 1，そうでないとき 0
 	 */
 	if (	   ((result & 0x000000FF) == 0x0)
 			|| ((result & 0x0000FF00) == 0x0)
@@ -816,7 +820,7 @@ int op_exec_bsw_12(TargetCoreType *cpu)
 	else {
 		CPU_CLR_S(&cpu->reg);
 	}
-	if (((result & 0x0000FFFF) == 0x0)) {
+	if (result == 0) {
 		CPU_SET_Z(&cpu->reg);
 	}
 	else {
@@ -831,6 +835,6 @@ int op_exec_bsw_12(TargetCoreType *cpu)
 
 	cpu->reg.r[reg3] = result;
 
-	cpu->reg.pc += 2;
+	cpu->reg.pc += 4;
 	return 0;
 }

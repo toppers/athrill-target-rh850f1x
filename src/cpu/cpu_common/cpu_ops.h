@@ -190,45 +190,25 @@ static inline sint32 op_ori(
 		CpuRegisterType *cpu,
 		uint16 imm_data, sint32 reg1_data)
 {
-	sint32 ret = ( reg1_data | ((uint32)(imm_data)) );
-	if (ret == 0) {
-		CPU_SET_Z(cpu);
-	}
-	else {
-		CPU_CLR_Z(cpu);
-	}
-	if (ret & (0x80000000)) {
-		CPU_SET_S(cpu);
-	}
-	else {
-		CPU_CLR_S(cpu);
-	}
-	return ret;
+	return op_or(cpu, imm_data, reg1_data);
 }
 
-static inline sint32 op_satadd(
-		CpuRegisterType *cpu,
-		sint32 data_l, sint64 data_r)
+static inline sint32 op_sat_result(CpuRegisterType *cpu, sint64 ret64)
 {
 	sint32 ret;
-	sint64 data_r64 = data_r;
-	sint64 data_l64 = data_l;
-	sint64 ret64;
-
-	ret64 = data_l64 + data_r64;
-
-	op_chk_and_set_carry(cpu, data_l, data_r);
-	op_chk_and_set_overflow(cpu, data_l, data_r);
 
 	if (ret64 > (sint64)CPU_REG_PLUS_MAX) {
+		CPU_SET_OV(cpu);
 		CPU_SET_SAT(cpu);
 		ret = CPU_REG_PLUS_MAX;
 	}
 	else if (ret64 < CPU_REG_MINUS_MAX) {
+		CPU_SET_OV(cpu);
 		CPU_SET_SAT(cpu);
 		ret = CPU_REG_MINUS_MAX;
 	}
 	else {
+		CPU_CLR_OV(cpu);
 		ret = (sint32)ret64;
 	}
 	if (ret64 < 0) {
@@ -245,6 +225,20 @@ static inline sint32 op_satadd(
 	}
 	return ret;
 }
+static inline sint32 op_satadd(
+		CpuRegisterType *cpu,
+		sint32 data_l, sint32 data_r)
+{
+	op_chk_and_set_carry(cpu, data_l, data_r);
+	return op_sat_result(cpu, (sint64)data_l + data_r);
+}
+
+static inline sint32 op_satsub(CpuRegisterType *cpu, sint32 data_l, sint32 data_r)
+{
+	op_chk_and_set_borrow(cpu, data_l, data_r);
+	return op_sat_result(cpu, (sint64)data_l - data_r);
+}
+
 static inline sint32 op_xori(
 		CpuRegisterType *cpu,
 		uint16 imm_data, sint32 reg1_data)
@@ -272,9 +266,9 @@ static inline sint32 op_xori(
 static inline sint32 op_sign_extend(uint32 bit, uint32 data)
 {
 	int i;
-	if (data & (1 << bit)) {
+	if (data & (1U << bit)) {
 		for (i = bit; i < 32; i++) {
-			data = ( data | (1 << i) );//符号拡張する
+			data = ( data | (1U << i) );//符号拡張する
 		}
 	}
 	return data;
@@ -288,7 +282,7 @@ static inline uint32 op_zero_extend(uint32 bit, uint32 data)
 {
 	int i;
 	for (i = bit; i < 32; i++) {
-		data = ( data & ~(1 << i) );
+		data = ( data & ~(1U << i) );
 	}
 	return data;
 }

@@ -70,10 +70,6 @@ int op_exec_st_dw_14(TargetCoreType *cpu)
 
 	disp = op_sign_extend(22, (cpu->decoded_code->type14.disp_high << 7U) | cpu->decoded_code->type14.disp_low);
 	addr = cpu->reg.r[reg1] + disp;
-	if ((reg1 == CPU_REG_SP) && cpu_may_store_on_stack_overflow(cpu->reg.r[reg1], disp) == TRUE) {
-		printf("ERROR: found stack overflow\n");
-		return -1;
-	}
 
 	has_permission = target_mpu_has_permission(cpu, MPU_TARGET_ACCESS_WRITE, addr, 8U);
 	if (!(has_permission)) {

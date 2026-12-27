@@ -109,56 +109,30 @@ int op_exec_rotl_7(TargetCoreType *cpu)
 {
 	uint32 reg2 = cpu->decoded_code->type7.reg2;
 	uint32 reg3 = ( (cpu->decoded_code->type7.disp >> 10U) & 0x1F );
-	uint32 chk = (cpu->decoded_code->type7.disp & 0x03FF);
-	uint32 rotate_size = 0;
-	uint32 reg2_data;
-	uint32 i;
-
-	reg2_data = cpu->reg.r[reg2];
-	switch (chk) {
-	case 0b0001100010:
-		//1）ROTL imm5, reg2, reg3
-		rotate_size = op_zero_extend(5, cpu->decoded_code->type7.reg1);
-		for (i = 0; i < rotate_size; i++) {
-			reg2_data <<= 1U;
-			if (cpu->reg.r[reg2] & (1U << (31U - i))) {
-				reg2_data |= 0x01;
-			}
-		}
-		DBG_PRINT((DBG_EXEC_OP_BUF(), DBG_EXEC_OP_BUF_LEN(), "0x%x: ROTL imm5(%u) r%d(0x%x), r%d(0x%x):0x%x\n",
-				cpu->reg.pc,
-				rotate_size, reg2, reg2_data, reg3, cpu->reg.r[reg3],
-				reg2_data));
-		break;
-	case 0b0001100011:
-		//2）ROTL reg1,reg2,reg3
-		rotate_size = cpu->reg.r[cpu->decoded_code->type7.reg1];
-		for (i = 0; i < rotate_size; i++) {
-			reg2_data <<= 1U;
-			if (cpu->reg.r[reg2] & (1U << (31U - i))) {
-				reg2_data |= 0x01;
-			}
-		}
-		DBG_PRINT((DBG_EXEC_OP_BUF(), DBG_EXEC_OP_BUF_LEN(), "0x%x: ROTL r%d(%u), r%d(0x%x), r%d(0x%x):0x%x\n",
-				cpu->reg.pc,
-				cpu->decoded_code->type7.reg1, rotate_size, reg2, reg2_data, reg3, cpu->reg.r[reg3],
-				reg2_data));
-		break;
-	default:
-		break;
+	uint32 reg1 = cpu->decoded_code->type7.reg1;
+	uint32 rotate_size = reg1;
+	if ((cpu->decoded_code->type7.disp & 0x03FF) == 0x63) {
+		/* Register count instead of imm5. */
+		rotate_size = cpu->reg.r[reg1];
 	}
+	rotate_size &= 31U;
+	uint32 value = cpu->reg.r[reg2];
+	uint32 result = (value << rotate_size) | (value >> ((32U - rotate_size) & 31U));
 
-	cpu->reg.r[reg3] = reg2_data;
+	DBG_PRINT((DBG_EXEC_OP_BUF(), DBG_EXEC_OP_BUF_LEN(), "0x%x: ROTL count(%u) r%d(0x%x), r%d(0x%x):0x%x\n",
+			cpu->reg.pc, rotate_size, reg2, value, reg3, cpu->reg.r[reg3], result));
 
-	if ((rotate_size > 0) && ((cpu->reg.r[reg3] & 0x01) == 0x01)) {
+	cpu->reg.r[reg3] = result;
+
+	if (rotate_size != 0 && (result & 1U)) {
 		CPU_SET_CY(&cpu->reg);
 	}
 	else {
 		CPU_CLR_CY(&cpu->reg);
 	}
 	CPU_CLR_OV(&cpu->reg);
-	op_chk_and_set_sign(&cpu->reg, cpu->reg.r[reg3]);
-	op_chk_and_set_zero(&cpu->reg, cpu->reg.r[reg3]);
+	op_chk_and_set_sign(&cpu->reg, result);
+	op_chk_and_set_zero(&cpu->reg, result);
 
 	cpu->reg.pc += 4;
 

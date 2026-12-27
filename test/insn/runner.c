@@ -114,7 +114,7 @@ static void gone(unsigned line)
 
 /*
  * The interpreter leaves these to the host, and known.txt holds what an Arm host does. An x86 host
- * stops at the divisions and gives other flags or another value for the conversions and 0 / 0.
+ * gives other flags or another value for the conversions and 0 / 0.
  * When the interpreter decides them itself, take the form out of here.
  */
 static bool host_decides(const char *name)
@@ -128,15 +128,7 @@ static bool host_decides(const char *name)
 			return TRUE;
 		}
 	}
-	uint32 divisor = cpu.reg.r[1];
-	if (!strcmp(name, "DIVF_S_F")) {
-		return !divisor && !cpu.reg.r[2];
-	}
-	bool overflow = cpu.reg.r[2] == 0x80000000U;
-	if (!strncmp(name, "DIVH", 4)) {
-		return divisor && (!(uint16)divisor || (name[4] != 'U' && (uint16)divisor == 0xffffU && overflow));
-	}
-	return (!strcmp(name, "DIV_11") || !strcmp(name, "DIVQ_11")) && divisor == 0xffffffffU && overflow;
+	return !strcmp(name, "DIVF_S_F") && !cpu.reg.r[1] && !cpu.reg.r[2];
 #else
 	return FALSE;
 #endif
