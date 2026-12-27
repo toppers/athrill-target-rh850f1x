@@ -247,7 +247,8 @@ if(BUILD_TESTING)
     if(NOT ATHRILL_ENABLE_MULTI_INSTANCE)
         add_executable(rh850-insn test/insn/runner.c)
         add_executable(rh850-link-test test/insn/link_test.c)
-        foreach(target_name IN ITEMS rh850-insn rh850-link-test)
+        add_executable(rh850-exception-test test/insn/exception_test.c)
+        foreach(target_name IN ITEMS rh850-insn rh850-link-test rh850-exception-test)
             target_include_directories(${target_name} PRIVATE
                 $<TARGET_PROPERTY:athrill_rh850_cpu,INCLUDE_DIRECTORIES>
                 "${ATHRILL_TARGET_SOURCE_DIR}/device/intc" "${ATHRILL_TARGET_SOURCE_DIR}/device/intc/rh850f1k")
@@ -255,6 +256,7 @@ if(BUILD_TESTING)
             target_link_libraries(${target_name} PRIVATE ${_athrill_link})
         endforeach()
         add_test(NAME rh850-link COMMAND rh850-link-test)
+        add_test(NAME rh850-exception COMMAND rh850-exception-test)
         add_test(NAME rh850-insn COMMAND rh850-insn
             "${CMAKE_CURRENT_SOURCE_DIR}/test/insn/cases.txt"
             "${CMAKE_CURRENT_SOURCE_DIR}/test/insn/known.txt")

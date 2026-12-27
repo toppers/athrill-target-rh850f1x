@@ -69,8 +69,11 @@ int op_exec_st_dw_14(TargetCoreType *cpu)
 	}
 
 	disp = op_sign_extend(22, (cpu->decoded_code->type14.disp_high << 7U) | cpu->decoded_code->type14.disp_low);
-	addr = cpu->reg.r[reg1] + disp;
+	addr = (uint32)cpu->reg.r[reg1] + disp;
 
+	if (op_alignment_fault(cpu, addr, 8U, MPU_TARGET_ACCESS_WRITE, OP_ALIGN_STRICT)) {
+		return 0;
+	}
 	has_permission = target_mpu_has_permission(cpu, MPU_TARGET_ACCESS_WRITE, addr, 8U);
 	if (!(has_permission)) {
 		return -1;

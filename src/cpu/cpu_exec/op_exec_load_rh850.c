@@ -54,7 +54,7 @@ int op_exec_ld_dw_14(TargetCoreType *cpu)
 	sint32 disp;
 	uint32 reg1 = cpu->decoded_code->type14.reg1;
 	uint32 reg3 = cpu->decoded_code->type14.reg3;
-	sint32 data32[2];
+	uint32 data32[2] = {0};
 	Std_ReturnType err;
 
 	bool has_permission;
@@ -72,18 +72,21 @@ int op_exec_ld_dw_14(TargetCoreType *cpu)
 
 	disp = op_sign_extend(22, (cpu->decoded_code->type14.disp_high << 7U) | cpu->decoded_code->type14.disp_low);
 
-	addr = cpu->reg.r[reg1] + disp;
+	addr = (uint32)cpu->reg.r[reg1] + disp;
 
+	if (op_alignment_fault(cpu, addr, 8U, MPU_TARGET_ACCESS_READ, OP_ALIGN_STRICT)) {
+		return 0;
+	}
 	has_permission = target_mpu_has_permission(cpu, MPU_TARGET_ACCESS_READ, addr, 8U);
 	if (!(has_permission)) {
 		return -1;
 	}
 
-	err = bus_get_data32(cpu->core_id, addr, (uint32*)&data32[0]);
+	err = bus_get_data32(cpu->core_id, addr, &data32[0]);
 	if (err != STD_E_OK) {
 		return -1;
 	}
-	err = bus_get_data32(cpu->core_id, (addr + 4U), (uint32*)&data32[1]);
+	err = bus_get_data32(cpu->core_id, (addr + 4U), &data32[1]);
 	if (err != STD_E_OK) {
 		return -1;
 	}

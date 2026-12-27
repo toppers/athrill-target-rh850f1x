@@ -168,35 +168,44 @@ int intc_raise_exception(CoreIdType coreId, ExceptionIdType exno)
 
 	return 0;
 }
-void intc_clr_fe(CoreIdType coreId)
+
+static void intc_finish_exception(CoreIdType coreId, ExceptionLevelType level)
 {
-	ExceptionControllerType *intc_control = virtual_cpu.target_state.device.intc.control;
-	ExceptionRequestEntryType *exp = intc_control[coreId].current_exception;
-	if (exp == NULL) {
+	ExceptionControllerType *controller = &virtual_cpu.target_state.device.intc.control[coreId];
+	ExceptionRequestEntryType *exp = controller->current_exception;
+	if (exp == NULL || exp->data.req->level != level) {
 		return;
 	}
-	IntcPriorityLevelType level = intc_control_register_op.get_exception_priority_level(coreId, exp->data.exno);
-	intc_dequeue(&intc_control[coreId].exception_queue[level].pending, exp);
-	intc_control[coreId].current_exception = NULL;
-	return;
+
+	/* Software exceptions bypass the controller. Only a matching controller
+	 * exception can finish with EP set, even inside another handler. */
+	CpuRegisterType *reg = &controller->cpu->reg;
+	if (CPU_ISSET_EP(reg)) {
+		if (exp->data.req->info.EP != ExceptionUpdatePswOp_SET) {
+			return;
+		}
+		uint32 cause = level == ExceptionLevel_FE ? SYS_REG_FEIC : SYS_REG_EIIC;
+		if (sys_get_cpu_base(reg)->r[cause] != intc_control_register_op.get_exception_code(
+				coreId, exp->data.exno, exp->data.intno)) {
+			return;
+		}
+	}
+	if (exp->data.exno == ExceptionId_UserIntr) {
+		intc_control_register_op.set_current_user_intr_priority_degree(coreId, exp->data.intno, FALSE);
+	}
+	IntcPriorityLevelType priority = intc_control_register_op.get_exception_priority_level(coreId, exp->data.exno);
+	intc_dequeue(&controller->exception_queue[priority].pending, exp);
+	controller->current_exception = NULL;
+}
+
+void intc_clr_fe(CoreIdType coreId)
+{
+	intc_finish_exception(coreId, ExceptionLevel_FE);
 }
 
 void intc_clr_ei(CoreIdType coreId)
 {
-	ExceptionControllerType *intc_control = virtual_cpu.target_state.device.intc.control;
-	ExceptionRequestEntryType *exp = intc_control[coreId].current_exception;
-	//DBG_PRINTF(("%s() : exp=0x%x\n", __FUNCTION__, exp);
-	if (exp == NULL) {
-		return;
-	}
-	//DBG_PRINTF(("%s() : exp=0x%x exno=%u intno=%u\n", __FUNCTION__, exp, exp->data.exno, exp->data.intno);
-	if (exp->data.exno == ExceptionId_UserIntr) {
-		intc_control_register_op.set_current_user_intr_priority_degree(coreId, exp->data.intno, FALSE);
-	}
-	IntcPriorityLevelType level = intc_control_register_op.get_exception_priority_level(coreId, exp->data.exno);
-	intc_dequeue(&intc_control[coreId].exception_queue[level].pending, exp);
-	intc_control[coreId].current_exception = NULL;
-	return;
+	intc_finish_exception(coreId, ExceptionLevel_EI);
 }
 
 /* ----------------- static -------------------------------- */
@@ -248,8 +257,7 @@ static void raise_Exception(ExceptionControllerType *controller, ExceptionReques
 	else {
 		sys_get_cpu_base(&cpu->reg)->r[SYS_REG_EIPC] = cpu->reg.pc;
 		sys_get_cpu_base(&cpu->reg)->r[SYS_REG_EIPSW] = sys_get_cpu_base(&cpu->reg)->r[SYS_REG_PSW];
-		wdata32 = (sys_get_cpu_base(&cpu->reg)->r[SYS_REG_EIIC] & 0xFFFF0000);
-		wdata32 |= 	intc_control_register_op.get_exception_code(exception->data.coreId, exception->data.exno, exception->data.intno);
+		wdata32 = intc_control_register_op.get_exception_code(exception->data.coreId, exception->data.exno, exception->data.intno);
 		sys_get_cpu_base(&cpu->reg)->r[SYS_REG_EIIC] = wdata32;
 	}
 

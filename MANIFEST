@@ -24,6 +24,7 @@ test/machines.py
 test/shared_library_test.c
 test/insn/cases.txt
 test/insn/encodings.txt
+test/insn/exception_test.c
 test/insn/generate.py
 test/insn/insn_test.h
 test/insn/instructions.py

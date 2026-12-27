@@ -98,12 +98,17 @@
 
 
 
+#define CPU_MCTL_UIC       1U
+#define CPU_MCTL_MA        2U
+#define CPU_MCTL_FIXED     0x80000000U
+#define CPU_MCTL(cpu)      (*cpu_get_sysreg2(&(cpu)->reg.sys, SYS_GRP_1, SYS_REG_MCTL))
+
 #define CPU_ISSET_INTCFG_ISPC(cpu) ( ((*cpu_get_sysreg2(&cpu->reg.sys, SYS_GRP_2, SYS_REG_INTCFG)) & (1U << 0)) != 0 )
 
 #define CPU_ISSET_RBASE_RINT(cpu) ( ((*cpu_get_sysreg2(&cpu->reg.sys, SYS_GRP_1, SYS_REG_RBASE)) & (1U << 0)) != 0 )
 #define CPU_ISSET_EBASE_RINT(cpu) ( ((*cpu_get_sysreg2(&cpu->reg.sys, SYS_GRP_1, SYS_REG_EBASE)) & (1U << 0)) != 0 )
-#define CPU_RBASE_ADDR(cpu)		( (*cpu_get_sysreg2(&cpu->reg.sys, SYS_GRP_1, SYS_REG_RBASE)) & ~(1U << 0) )
-#define CPU_EBASE_ADDR(cpu)		( (*cpu_get_sysreg2(&cpu->reg.sys, SYS_GRP_1, SYS_REG_EBASE)) & ~(1U << 0) )
+#define CPU_RBASE_ADDR(cpu)		( (*cpu_get_sysreg2(&cpu->reg.sys, SYS_GRP_1, SYS_REG_RBASE)) & ~0x1ffU )
+#define CPU_EBASE_ADDR(cpu)		( (*cpu_get_sysreg2(&cpu->reg.sys, SYS_GRP_1, SYS_REG_EBASE)) & ~0x1ffU )
 #define CPU_INTBP_ADDR(cpu)		( (*cpu_get_sysreg2(&cpu->reg.sys, SYS_GRP_1, SYS_REG_INTBP)) )
 
 extern int op_chk_and_set_carry(CpuRegisterType *cpu, uint32 a, uint32 b);

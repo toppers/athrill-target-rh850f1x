@@ -67,7 +67,6 @@ extern OpExecType op_exec_table[OP_EXEC_TABLE_NUM];
 #define op_exec_bsw_12 op_exec_bsw_12
 #define op_exec_bcond_3 op_exec_bcond_3
 #define op_exec_bcond_7 op_exec_bcond_7
-#define op_exec_callt_2 NULL /* not supported */
 #define op_exec_caxi_11 op_exec_caxi
 //#define op_exec_clr1_8 op_exec_clr1_8
 //#define op_exec_clr1_9 op_exec_clr1_9
@@ -75,7 +74,6 @@ extern OpExecType op_exec_table[OP_EXEC_TABLE_NUM];
 //#define op_exec_cmov_11 op_exec_cmov_11
 //#define op_exec_cmp_1 op_exec_cmp_1
 //#define op_exec_cmp_2 op_exec_cmp_2
-#define op_exec_ctret_10 NULL /* not supported */
 #define op_exec_dbtrap_1 NULL /* not supported */
 #define op_exec_di_10 op_exec_diei
 #define op_exec_dispose_13 op_exec_dispose
@@ -137,8 +135,7 @@ extern OpExecType op_exec_table[OP_EXEC_TABLE_NUM];
 #define op_exec_prepare_13 op_exec_prepare
 #define op_exec_pushsp_11 op_exec_pushsp_11
 #define op_exec_reti_10 op_exec_reti
-#define op_exec_rie_1 NULL /* TODO */
-#define op_exec_rie_10 NULL /* TODO */
+#define op_exec_rie_10 op_exec_rie_1
 #define op_exec_rotl_7 op_exec_rotl_7
 //#define op_exec_sar_2 op_exec_sar_2
 //#define op_exec_sar_9 op_exec_sar_9
@@ -170,7 +167,6 @@ extern OpExecType op_exec_table[OP_EXEC_TABLE_NUM];
 #define op_exec_sld_h_4 op_exec_sldh
 #define op_exec_sld_hu_4 op_exec_sldhu
 #define op_exec_sld_w_4 op_exec_sldw
-#define op_exec_snooze_10 NULL /* not supported */
 #define op_exec_sst_b_4 op_exec_sstb
 #define op_exec_sst_h_4 op_exec_ssth
 #define op_exec_sst_w_4 op_exec_sstw

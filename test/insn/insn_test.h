@@ -44,6 +44,7 @@
 #define INSN_TEST_H
 
 #include <stdlib.h>
+#include <stdio.h>
 #include "cpu_dec/op_parse.h"
 #include "cpu_exec/op_exec.h"
 #include "mpu.h"
@@ -51,6 +52,13 @@
 #include "cpu.h"
 #include "target_mpu_op.h"
 #include "intc.h"
+
+#define CHECK(expr) do { \
+	if (!(expr)) { \
+		fprintf(stderr, "line %d: %s\n", __LINE__, #expr); \
+		exit(1); \
+	} \
+} while (0)
 
 #define RAM_SIZE 4096
 

@@ -128,7 +128,7 @@ int op_exec_sldhu(TargetCoreType *cpu)
 	uint32 disp;
 	uint32 reg1 = CPU_REG_EP;
 	uint32 reg2 = cpu->decoded_code->type4_2.reg2;
-	uint16 data16;
+	uint16 data16 = 0;
 	Std_ReturnType err;
 
 	if (reg1 >= CPU_GREG_NUM) {
@@ -142,7 +142,10 @@ int op_exec_sldhu(TargetCoreType *cpu)
 	disp = op_zero_extend(5, disp);
 	addr = cpu->reg.r[reg1] + disp;
 
-	err = bus_get_data16(cpu->core_id, addr, &data16);
+	if (op_alignment_fault(cpu, addr, 2U, MPU_TARGET_ACCESS_READ, OP_ALIGN_NORMAL)) {
+		return 0;
+	}
+	err = op_load16(cpu, addr, &data16);
 	if (err != STD_E_OK) {
 		return -1;
 	}
@@ -163,7 +166,7 @@ int op_exec_sldh(TargetCoreType *cpu)
 	uint32 disp;
 	uint32 reg1 = CPU_REG_EP;
 	uint32 reg2 = cpu->decoded_code->type4_1.reg2;
-	sint16 data16;
+	sint16 data16 = 0;
 	Std_ReturnType err;
 
 	if (reg1 >= CPU_GREG_NUM) {
@@ -181,7 +184,10 @@ int op_exec_sldh(TargetCoreType *cpu)
 
 	addr = cpu->reg.r[reg1] + disp;
 
-	err = bus_get_data16(cpu->core_id, addr, (uint16*)&data16);
+	if (op_alignment_fault(cpu, addr, 2U, MPU_TARGET_ACCESS_READ, OP_ALIGN_NORMAL)) {
+		return 0;
+	}
+	err = op_load16(cpu, addr, (uint16*)&data16);
 	if (err != STD_E_OK) {
 		return -1;
 	}
@@ -202,7 +208,7 @@ int op_exec_sldw(TargetCoreType *cpu)
 	uint32 disp;
 	uint32 reg1 = CPU_REG_EP;
 	uint32 reg2 = cpu->decoded_code->type4_1.reg2;
-	uint32 data32;
+	uint32 data32 = 0;
 	Std_ReturnType err;
 
 	if (reg1 >= CPU_GREG_NUM) {
@@ -219,7 +225,10 @@ int op_exec_sldw(TargetCoreType *cpu)
 
 	//TODO:comm_hook_load_reg32(cpu, addr);
 
-	err = bus_get_data32(cpu->core_id, addr, &data32);
+	if (op_alignment_fault(cpu, addr, 4U, MPU_TARGET_ACCESS_READ, OP_ALIGN_NORMAL)) {
+		return 0;
+	}
+	err = op_load32(cpu, addr, &data32);
 	if (err != STD_E_OK) {
 		return -1;
 	}
@@ -254,7 +263,7 @@ int op_exec_ldb(TargetCoreType *cpu)
 
 	disp = op_sign_extend(15, (cpu->decoded_code->type7.disp << 1) | cpu->decoded_code->type7.gen);
 
-	addr = cpu->reg.r[reg1] + disp;
+	addr = (uint32)cpu->reg.r[reg1] + disp;
 
 	err = bus_get_data8(cpu->core_id, addr, (uint8*)&data8);
 	if (err != STD_E_OK) {
@@ -285,7 +294,7 @@ int op_exec_ld_b_14(TargetCoreType *cpu)
 
 	disp = op_sign_extend(22, (cpu->decoded_code->type14.disp_high << 7U) | cpu->decoded_code->type14.disp_low);
 
-	addr = cpu->reg.r[reg1] + disp;
+	addr = (uint32)cpu->reg.r[reg1] + disp;
 
 	err = bus_get_data8(cpu->core_id, addr, (uint8*)&data8);
 	if (err != STD_E_OK) {
@@ -320,7 +329,7 @@ int op_exec_ldbu(TargetCoreType *cpu)
 	disp_bit = (cpu->decoded_code->type7.opcode & 0x0001);
 	disp = op_sign_extend(15, (cpu->decoded_code->type7.disp << 1) | disp_bit);
 
-	addr = cpu->reg.r[reg1] + disp;
+	addr = (uint32)cpu->reg.r[reg1] + disp;
 
 	err = bus_get_data8(cpu->core_id, addr, &data8);
 	if (err != STD_E_OK) {
@@ -353,7 +362,7 @@ int op_exec_ld_bu_14(TargetCoreType *cpu)
 
 	disp = op_sign_extend(22, (cpu->decoded_code->type14.disp_high << 7U) | cpu->decoded_code->type14.disp_low);
 
-	addr = cpu->reg.r[reg1] + disp;
+	addr = (uint32)cpu->reg.r[reg1] + disp;
 
 	err = bus_get_data8(cpu->core_id, addr, &data8);
 	if (err != STD_E_OK) {
@@ -376,8 +385,8 @@ int op_exec_ldhw(TargetCoreType *cpu)
 	sint32 disp;
 	uint32 reg1 = cpu->decoded_code->type7.reg1;
 	uint32 reg2 = cpu->decoded_code->type7.reg2;
-	sint16 data16;
-	sint32 data32;
+	sint16 data16 = 0;
+	sint32 data32 = 0;
 	Std_ReturnType err;
 
 	if (reg1 >= CPU_GREG_NUM) {
@@ -391,9 +400,12 @@ int op_exec_ldhw(TargetCoreType *cpu)
 	if (cpu->decoded_code->type7.gen == 0x00) {
 		//LD.H
 		disp = op_sign_extend(15, (cpu->decoded_code->type7.disp << 1) );
-		addr = cpu->reg.r[reg1] + disp;
+		addr = (uint32)cpu->reg.r[reg1] + disp;
 
-		err = bus_get_data16(cpu->core_id, addr, (uint16*)&data16);
+		if (op_alignment_fault(cpu, addr, 2U, MPU_TARGET_ACCESS_READ, OP_ALIGN_NORMAL)) {
+			return 0;
+		}
+		err = op_load16(cpu, addr, (uint16*)&data16);
 		if (err != STD_E_OK) {
 			return -1;
 		}
@@ -403,11 +415,14 @@ int op_exec_ldhw(TargetCoreType *cpu)
 	else {
 		//LD.W
 		disp = op_sign_extend(15, (cpu->decoded_code->type7.disp << 1) );
-		addr = cpu->reg.r[reg1] + disp;
+		addr = (uint32)cpu->reg.r[reg1] + disp;
 
 		//TODO: comm_hook_load_reg32(cpu, addr);
 
-		err = bus_get_data32(cpu->core_id, addr, (uint32*)&data32);
+		if (op_alignment_fault(cpu, addr, 4U, MPU_TARGET_ACCESS_READ, OP_ALIGN_NORMAL)) {
+			return 0;
+		}
+		err = op_load32(cpu, addr, (uint32*)&data32);
 		if (err != STD_E_OK) {
 			return -1;
 		}
@@ -428,7 +443,7 @@ int op_exec_ld_h_14(TargetCoreType *cpu)
 	sint32 disp;
 	uint32 reg1 = cpu->decoded_code->type14.reg1;
 	uint32 reg3 = cpu->decoded_code->type14.reg3;
-	sint16 data16;
+	sint16 data16 = 0;
 	Std_ReturnType err;
 
 	if (reg1 >= CPU_GREG_NUM) {
@@ -440,9 +455,12 @@ int op_exec_ld_h_14(TargetCoreType *cpu)
 
 	disp = op_sign_extend(22, (cpu->decoded_code->type14.disp_high << 7U) | cpu->decoded_code->type14.disp_low);
 
-	addr = cpu->reg.r[reg1] + disp;
+	addr = (uint32)cpu->reg.r[reg1] + disp;
 
-	err = bus_get_data16(cpu->core_id, addr, (uint16*)&data16);
+	if (op_alignment_fault(cpu, addr, 2U, MPU_TARGET_ACCESS_READ, OP_ALIGN_NORMAL)) {
+		return 0;
+	}
+	err = op_load16(cpu, addr, (uint16*)&data16);
 	if (err != STD_E_OK) {
 		return -1;
 	}
@@ -461,7 +479,7 @@ int op_exec_ld_w_14(TargetCoreType *cpu)
 	sint32 disp;
 	uint32 reg1 = cpu->decoded_code->type14.reg1;
 	uint32 reg3 = cpu->decoded_code->type14.reg3;
-	sint32 data32;
+	sint32 data32 = 0;
 	Std_ReturnType err;
 
 	if (reg1 >= CPU_GREG_NUM) {
@@ -473,9 +491,12 @@ int op_exec_ld_w_14(TargetCoreType *cpu)
 
 	disp = op_sign_extend(22, (cpu->decoded_code->type14.disp_high << 7U) | cpu->decoded_code->type14.disp_low);
 
-	addr = cpu->reg.r[reg1] + disp;
+	addr = (uint32)cpu->reg.r[reg1] + disp;
 
-	err = bus_get_data32(cpu->core_id, addr, (uint32*)&data32);
+	if (op_alignment_fault(cpu, addr, 4U, MPU_TARGET_ACCESS_READ, OP_ALIGN_NORMAL)) {
+		return 0;
+	}
+	err = op_load32(cpu, addr, (uint32*)&data32);
 	if (err != STD_E_OK) {
 		return -1;
 	}
@@ -496,7 +517,7 @@ int op_exec_ldhu(TargetCoreType *cpu)
 	sint32 disp;
 	uint32 reg1 = cpu->decoded_code->type7.reg1;
 	uint32 reg2 = cpu->decoded_code->type7.reg2;
-	uint16 data16;
+	uint16 data16 = 0;
 	Std_ReturnType err;
 
 	if (reg1 >= CPU_GREG_NUM) {
@@ -507,9 +528,12 @@ int op_exec_ldhu(TargetCoreType *cpu)
 	}
 
 	disp = op_sign_extend(15, (cpu->decoded_code->type7.disp << 1) );
-	addr = cpu->reg.r[reg1] + disp;
+	addr = (uint32)cpu->reg.r[reg1] + disp;
 
-	err = bus_get_data16(cpu->core_id, addr, &data16);
+	if (op_alignment_fault(cpu, addr, 2U, MPU_TARGET_ACCESS_READ, OP_ALIGN_NORMAL)) {
+		return 0;
+	}
+	err = op_load16(cpu, addr, &data16);
 	if (err != STD_E_OK) {
 		return -1;
 	}
@@ -528,7 +552,7 @@ int op_exec_ld_hu_14(TargetCoreType *cpu)
 	sint32 disp;
 	uint32 reg1 = cpu->decoded_code->type14.reg1;
 	uint32 reg3 = cpu->decoded_code->type14.reg3;
-	uint16 data16;
+	uint16 data16 = 0;
 	Std_ReturnType err;
 
 	if (reg1 >= CPU_GREG_NUM) {
@@ -540,9 +564,12 @@ int op_exec_ld_hu_14(TargetCoreType *cpu)
 
 	disp = op_sign_extend(22, (cpu->decoded_code->type14.disp_high << 7U) | cpu->decoded_code->type14.disp_low);
 
-	addr = cpu->reg.r[reg1] + disp;
+	addr = (uint32)cpu->reg.r[reg1] + disp;
 
-	err = bus_get_data16(cpu->core_id, addr, (uint16*)&data16);
+	if (op_alignment_fault(cpu, addr, 2U, MPU_TARGET_ACCESS_READ, OP_ALIGN_NORMAL)) {
+		return 0;
+	}
+	err = op_load16(cpu, addr, &data16);
 	if (err != STD_E_OK) {
 		return -1;
 	}

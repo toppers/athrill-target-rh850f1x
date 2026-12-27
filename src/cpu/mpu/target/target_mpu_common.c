@@ -49,6 +49,7 @@ void rh850_core_mpu_init(TargetCoreType *cpu)
 	uint8 index;
 
 	mpu_init(cpu);
+	cpu->mpu.supervisor_table_read = FALSE;
 
 	cpu->mpu.permission_region = object_container_create(sizeof(TargetMpuConfigType), TARGET_MPU_CONFIG_NUM);
 	for (index = 0U; index < TARGET_MPU_CONFIG_NUM; index++) {
@@ -76,7 +77,7 @@ void target_mpu_set_config(TargetCoreType *cpu)
 	return;
 }
 
-static void target_mpu_has_permission_set_error(TargetCoreType *cpu, TargetMpuAccessType access_type, uint32 addr)
+static void target_mpu_has_permission_set_error(TargetCoreType *cpu, TargetMpuAccessType access_type, uint32 addr, bool user)
 {
 
 	cpu->mpu.excption_error_info.error_addr = addr;
@@ -89,13 +90,7 @@ static void target_mpu_has_permission_set_error(TargetCoreType *cpu, TargetMpuAc
 		cpu->mpu.excption_error_info.intc_error_info.exception_error_code = TARGET_MPU_EXCEPTION_ERROR_CODE_MDP;
 	}
 
-	if ((CPU_ISSET_UM(&(cpu->reg)))) {
-		cpu->mpu.excption_error_info.intc_error_info.is_sv_mode = FALSE;
-	}
-	else {
-		cpu->mpu.excption_error_info.intc_error_info.is_sv_mode = TRUE;
-	}
-
+	cpu->mpu.excption_error_info.intc_error_info.is_sv_mode = !user;
 	return;
 }
 
@@ -110,10 +105,9 @@ bool target_mpu_has_permission(TargetCoreType *cpu, TargetMpuAccessType access_t
 		return TRUE;
 	}
 
-	if (!(CPU_ISSET_UM(&(cpu->reg)))) {
-		if (cpu->mpu.is_enable_sv == FALSE) {
-			return TRUE;
-		}
+	bool user = CPU_ISSET_UM(&cpu->reg) && !cpu->mpu.supervisor_table_read;
+	if (!user && !cpu->mpu.is_enable_sv) {
+		return TRUE;
 	}
 
 	for (region_index = 0U; region_index < TARGET_MPU_CONFIG_NUM; region_index++) {
@@ -138,7 +132,7 @@ bool target_mpu_has_permission(TargetCoreType *cpu, TargetMpuAccessType access_t
 			continue;
 		}
 
-		if (mpu_has_permission_access_type(cpu, access_type, region_config)) {
+		if (mpu_has_permission_access_type(user, access_type, region_config)) {
 			enable_region_config[enable_region_num] = region_config;
 			enable_region_num++;
 			continue;
@@ -162,7 +156,7 @@ bool target_mpu_has_permission(TargetCoreType *cpu, TargetMpuAccessType access_t
 	cpu->mpu.excption_error_info.is_error_occurred = TRUE;
 	//printf("is_error_occurred=TRUE:addr=0x%x size=%d type=%d\n", addr, size, access_type);
 	/* error set */
-	target_mpu_has_permission_set_error(cpu, access_type, addr);
+	target_mpu_has_permission_set_error(cpu, access_type, addr, user);
 
 	return FALSE;
 }

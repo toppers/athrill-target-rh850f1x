@@ -99,6 +99,9 @@ bool cpu_illegal_access(CoreIdType core_id)
 	case ExceptionId_PIE:
 		intc_raise_exception(core_id, ExceptionId_PIE);
 		break;
+	case ExceptionId_MAE:
+		intc_raise_exception(core_id, ExceptionId_MAE);
+		break;
 	case ExceptionId_MDP:
 		intc_raise_exception(core_id, ExceptionId_MDP);
 		target_mpu_set_error(&(virtual_cpu.cores[core_id].core));
@@ -146,6 +149,7 @@ static void private_cpu_reset(TargetCoreType *cpu)
 		*sysreg = 0;
 	}
 	sys_get_cpu_base(&cpu->reg)->r[SYS_REG_PSW] = 0x20;
+	CPU_MCTL(cpu) = CPU_MCTL_FIXED | CPU_MCTL_MA;
 
 	sys_get_cpu_base(&cpu->reg)->r[SYS_REG_FPSR] = (1U << 17); // FS bit on
 
@@ -252,6 +256,9 @@ static Std_ReturnType cpu_supply_clock_not_cached(CpuType *cpu, CoreIdType core_
 		return -1;
 	}
 
+	if (core->core.current_code_exception.is_code_exception) {
+		return -1;
+	}
 	if (ret < 0) {
 		printf("Exec Error code[0]=0x%x code[1]=0x%x type_id=0x%x code_id=%u\n",
 				core->core.current_code[0],
@@ -333,6 +340,9 @@ Std_ReturnType cpu_supply_clock_for(CpuType *cpu, CoreIdType core_id)
 			return -1;
 		}
 
+		if (core->core.current_code_exception.is_code_exception) {
+			return -1;
+		}
 		if (ret < 0) {
 			printf("Exec Error code[0]=0x%x code[1]=0x%x type_id=0x%x\n",
 					core->core.current_code[0],

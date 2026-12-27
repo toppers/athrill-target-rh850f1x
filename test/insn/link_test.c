@@ -46,13 +46,6 @@
 #include "device.h"
 #include "std_cpu_ops.h"
 
-#define CHECK(expr) do { \
-	if (!(expr)) { \
-		fprintf(stderr, "line %d: %s\n", __LINE__, #expr); \
-		exit(1); \
-	} \
-} while (0)
-
 static uint8 *ram;
 
 static uint32 word(uint32 addr)

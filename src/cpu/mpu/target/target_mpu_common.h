@@ -106,6 +106,7 @@ typedef struct {
 	ObjectContainerType					*permission_region;
 	std_bool								is_enable_mpu;
 	std_bool								is_enable_sv;
+	std_bool								supervisor_table_read;
 	TargetMpuEnableAccessType			is_enable_outside_protection_region;
 } TargetMpuType;
 

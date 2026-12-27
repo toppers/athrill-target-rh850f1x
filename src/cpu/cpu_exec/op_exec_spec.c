@@ -44,11 +44,22 @@
 #include "bus.h"
 #include "device.h"
 #include <stdio.h> //TODO
+#include <string.h>
+#include "mpu_types.h"
 
 #include "target_mpu_op.h"
 
+int op_exec_snooze_10(TargetCoreType *cpu)
+{
+	cpu->reg.pc += 4;
+	return 0;
+}
+
 int op_exec_halt(TargetCoreType *cpu)
 {
+	if (CPU_ISSET_UM(&cpu->reg)) {
+		return op_raise_pie(cpu);
+	}
 	DBG_PRINT((DBG_EXEC_OP_BUF(), DBG_EXEC_OP_BUF_LEN(), "0x%x: HALT:0x%x\n", cpu->reg.pc, cpu->reg.pc + 4));
 	//printf("0x%x: HALT:0x%x\n", cpu->reg.pc, cpu->reg.pc + 4);
 	//fflush(stdout);
@@ -104,6 +115,42 @@ int op_exec_switch(TargetCoreType *cpu)
 	return 0;
 }
 
+/* The core's wide RAM operations require aligned host pointers. Validate
+ * the whole range before copying, and use byte operations for devices. */
+Std_ReturnType op_unaligned_access(TargetCoreType *cpu, uint32 addr, uint32 size, void *data, bool write)
+{
+	uint8 *memory;
+	Std_ReturnType err = mpu_get_host_memory(cpu->core_id, addr, size, write, &memory);
+	if (err == STD_E_OK) {
+		if (write) {
+			memcpy(memory, data, size);
+		}
+		else {
+			memcpy(data, memory, size);
+		}
+		uint32 value = 0;
+		memcpy(&value, data, size);
+		bus_access_set_log(write ? BUS_ACCESS_TYPE_WRITE : BUS_ACCESS_TYPE_READ, size, addr, value);
+		return STD_E_OK;
+	}
+	if (cpu->mpu.excption_error_info.is_error_occurred || mpu_address_region_type_get(addr, NULL) != DEVICE) {
+		return err;
+	}
+	TargetMpuAccessType access = write ? MPU_TARGET_ACCESS_WRITE : MPU_TARGET_ACCESS_READ;
+	if (!target_mpu_has_permission(cpu, access, addr, size)) {
+		return err;
+	}
+	uint8 *bytes = data;
+	for (uint32 i = 0; i < size; i++) {
+		err = write ? bus_put_data8(cpu->core_id, addr + i, bytes[i])
+		            : bus_get_data8(cpu->core_id, addr + i, &bytes[i]);
+		if (err != STD_E_OK) {
+			return err;
+		}
+	}
+	return STD_E_OK;
+}
+
 void op_invalidate_links(uint32 addr, uint32 size)
 {
 	/* A store of up to four bytes can touch the blocks of both endpoints. */
@@ -128,6 +175,9 @@ int op_exec_cll_10(TargetCoreType *cpu)
 int op_exec_ldl_w_7(TargetCoreType *cpu)
 {
 	uint32 addr = cpu->reg.r[cpu->decoded_code->type7.reg1];
+	if (op_alignment_fault(cpu, addr, 4U, MPU_TARGET_ACCESS_READ, OP_ALIGN_STRICT)) {
+		return 0;
+	}
 	uint32 word = 0;
 	if (bus_get_data32(cpu->core_id, addr, &word) != STD_E_OK) {
 		return -1;
@@ -146,6 +196,9 @@ int op_exec_ldl_w_7(TargetCoreType *cpu)
 int op_exec_stc_w_7(TargetCoreType *cpu)
 {
 	uint32 addr = cpu->reg.r[cpu->decoded_code->type7.reg1];
+	if (op_alignment_fault(cpu, addr, 4U, MPU_TARGET_ACCESS_WRITE, OP_ALIGN_STRICT)) {
+		return 0;
+	}
 	uint32 reg3 = cpu->decoded_code->type7.disp >> 10U;
 	bool store = cpu->link_valid && cpu->link_addr == addr;
 	cpu_clear_link(cpu);
@@ -162,7 +215,10 @@ int op_exec_caxi(TargetCoreType *cpu)
 	uint16 reg1 = cpu->decoded_code->type11.reg1;
 	uint16 reg2 = cpu->decoded_code->type11.reg2;
 	uint16 reg3 = cpu->decoded_code->type11.reg3;
-	uint32 addr = cpu->reg.r[reg1] & ~3U;
+	uint32 addr = cpu->reg.r[reg1];
+	if (op_alignment_fault(cpu, addr, 4U, MPU_TARGET_ACCESS_READ, OP_ALIGN_RMW)) {
+		return 0;
+	}
 	sint32 compare = cpu->reg.r[reg2];
 	uint32 token = 0;
 	if (bus_get_data32(cpu->core_id, addr, &token) != STD_E_OK) {

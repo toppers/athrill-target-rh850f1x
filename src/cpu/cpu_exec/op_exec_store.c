@@ -101,6 +101,9 @@ int op_exec_ssth(TargetCoreType *cpu)
 	disp = op_zero_extend(7, disp);
 	disp = disp << 1;
 	addr = cpu->reg.r[reg1] + disp;
+	if (op_alignment_fault(cpu, addr, 2U, MPU_TARGET_ACCESS_WRITE, OP_ALIGN_NORMAL)) {
+		return 0;
+	}
 	err = op_store(cpu, addr, 2U, cpu->reg.r[reg2]);
 	if (err != STD_E_OK) {
 		return -1;
@@ -131,6 +134,9 @@ int op_exec_sstw(TargetCoreType *cpu)
 	disp = op_zero_extend(6, disp);
 	disp = disp << 2;
 	addr = cpu->reg.r[reg1] + disp;
+	if (op_alignment_fault(cpu, addr, 4U, MPU_TARGET_ACCESS_WRITE, OP_ALIGN_NORMAL)) {
+		return 0;
+	}
 	err = op_store(cpu, addr, 4U, cpu->reg.r[reg2]);
 	if (err != STD_E_OK) {
 		return -1;
@@ -165,7 +171,10 @@ int op_exec_sthw(TargetCoreType *cpu)
 	if (cpu->decoded_code->type7.gen == 0x00) {
 		//ST.H
 		disp = op_sign_extend(15, (cpu->decoded_code->type7.disp << 1) );
-		addr = cpu->reg.r[reg1] + disp;
+		addr = (uint32)cpu->reg.r[reg1] + disp;
+		if (op_alignment_fault(cpu, addr, 2U, MPU_TARGET_ACCESS_WRITE, OP_ALIGN_NORMAL)) {
+			return 0;
+		}
 		err = op_store(cpu, addr, 2U, cpu->reg.r[reg2]);
 		if (err != STD_E_OK) {
 			return -1;
@@ -176,7 +185,10 @@ int op_exec_sthw(TargetCoreType *cpu)
 	else {
 		//ST.W
 		disp = op_sign_extend(15, (cpu->decoded_code->type7.disp << 1) );
-		addr = cpu->reg.r[reg1] + disp;
+		addr = (uint32)cpu->reg.r[reg1] + disp;
+		if (op_alignment_fault(cpu, addr, 4U, MPU_TARGET_ACCESS_WRITE, OP_ALIGN_NORMAL)) {
+			return 0;
+		}
 		err = op_store(cpu, addr, 4U, cpu->reg.r[reg2]);
 		if (err != STD_E_OK) {
 			return -1;
@@ -206,7 +218,7 @@ int op_exec_stb(TargetCoreType *cpu)
 	}
 
 	disp = op_sign_extend(15, (cpu->decoded_code->type7.disp << 1) | cpu->decoded_code->type7.gen);
-	addr = cpu->reg.r[reg1] + disp;
+	addr = (uint32)cpu->reg.r[reg1] + disp;
 
 	err = op_store(cpu, addr, 1U, cpu->reg.r[reg2]);
 	if (err != STD_E_OK) {
@@ -236,7 +248,7 @@ int op_exec_st_b_14(TargetCoreType *cpu)
 	}
 
 	disp = op_sign_extend(22, (cpu->decoded_code->type14.disp_high << 7U) | cpu->decoded_code->type14.disp_low);
-	addr = cpu->reg.r[reg1] + disp;
+	addr = (uint32)cpu->reg.r[reg1] + disp;
 	err = op_store(cpu, addr, 1U, cpu->reg.r[reg3]);
 	if (err != STD_E_OK) {
 		return -1;
@@ -271,7 +283,10 @@ int op_exec_st_h_14(TargetCoreType *cpu)
 	}
 
 	disp = op_sign_extend(22, (cpu->decoded_code->type14.disp_high << 7U) | cpu->decoded_code->type14.disp_low);
-	addr = cpu->reg.r[reg1] + disp;
+	addr = (uint32)cpu->reg.r[reg1] + disp;
+	if (op_alignment_fault(cpu, addr, 2U, MPU_TARGET_ACCESS_WRITE, OP_ALIGN_NORMAL)) {
+		return 0;
+	}
 	err = op_store(cpu, addr, 2U, cpu->reg.r[reg3]);
 	if (err != STD_E_OK) {
 		return -1;
@@ -305,7 +320,10 @@ int op_exec_st_w_14(TargetCoreType *cpu)
 	}
 
 	disp = op_sign_extend(22, (cpu->decoded_code->type14.disp_high << 7U) | cpu->decoded_code->type14.disp_low);
-	addr = cpu->reg.r[reg1] + disp;
+	addr = (uint32)cpu->reg.r[reg1] + disp;
+	if (op_alignment_fault(cpu, addr, 4U, MPU_TARGET_ACCESS_WRITE, OP_ALIGN_NORMAL)) {
+		return 0;
+	}
 	err = op_store(cpu, addr, 4U, cpu->reg.r[reg3]);
 	if (err != STD_E_OK) {
 		return -1;
