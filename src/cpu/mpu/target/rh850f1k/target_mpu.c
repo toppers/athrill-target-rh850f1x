@@ -222,11 +222,11 @@ bool mpu_is_apply_protection_region(TargetCoreType *cpu, TargetMpuConfigType* re
 
 }
 
-bool mpu_has_permission_access_type(TargetCoreType *cpu, TargetMpuAccessType access_type, TargetMpuConfigType* region_config)
+bool mpu_has_permission_access_type(bool user, TargetMpuAccessType access_type, TargetMpuConfigType* region_config)
 {
 	TargetMpuEnableAccessType *is_enable_access;
 
-	if (CPU_ISSET_UM(&(cpu->reg))) {
+	if (user) {
 		is_enable_access = &(region_config->is_enable_access_um);
 	}
 	else {

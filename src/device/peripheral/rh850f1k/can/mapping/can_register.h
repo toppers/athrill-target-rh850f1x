@@ -132,7 +132,7 @@ do {	\
 	}	\
 } while (0)
 
-#define CAN_DATA_IS_BITSET(data, bits)							( ((data) << (bits)) != 0U )
+#define CAN_DATA_IS_BITSET(data, bits)							( ((data) & (1U << (bits))) != 0U )
 
 #define CAN_REG_GET_ALIGNED_ADDR(reg_data)						((reg_data) & 0xFFFFFFFCU)
 

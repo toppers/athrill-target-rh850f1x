@@ -42,6 +42,7 @@
 #ifndef _CAN_H_
 #define _CAN_H_
 
-extern void can_reset(void);
+extern void device_reset_can(void);
+extern void device_destroy_can(void);
 
 #endif /* _CAN_H_ */

@@ -46,20 +46,8 @@
 #include "cpuemu_ops.h"
 #include "mpu_ops.h"
 
-static void can_bus_operation_impl_ros_init(void);
-static bool can_bus_operation_impl_ros_rx_is_arrived(CanChannelIdType cid);
-static bool can_bus_operation_impl_ros_rx_receive(CanChannelIdType cid, CanDataType *data);
-static Std_ReturnType can_bus_operation_impl_ros_tx_start_send(CanChannelIdType cid, CanDataType *data);
-static bool can_bus_operation_impl_ros_tx_is_done(CanChannelIdType cid);
-
-CanBusOperationType can_bus_operation_impl_ros = {
-	.init = can_bus_operation_impl_ros_init,
-	.rx.is_arrived = can_bus_operation_impl_ros_rx_is_arrived,
-	.rx.receive = can_bus_operation_impl_ros_rx_receive,
-	.tx.start_send = can_bus_operation_impl_ros_tx_start_send,
-	.tx.is_done = can_bus_operation_impl_ros_tx_is_done,
-};
-static 	uint32 rx_queue_max = 256U;
+#include "can_state.h"
+#include <stdlib.h>
 
 typedef struct {
 	uint32 count;
@@ -68,7 +56,53 @@ typedef struct {
 	CanDataType  *bufferp;
 } CanBusRosRxBufferType;
 
-static CanBusRosRxBufferType can_bus_ros_rx_buffer[CAN_CHANNEL_NUM];
+typedef struct {
+	CanChannelIdType 	cid;
+	uint32				ide;
+	uint32				rtr;
+	uint32				dlc;
+	uint32				canid;
+} CanBusRosTopicType;
+
+typedef struct {
+	uint32 rx_queue_max;
+	CanBusRosRxBufferType can_bus_ros_rx_buffer[CAN_CHANNEL_NUM];
+	CanBusRosTopicType *can_bus_ros_pub_topic;
+	CanBusRosTopicType *can_bus_ros_sub_topic;
+	uint32 mros_pub_req_num;
+	uint32 mros_sub_req_num;
+	AthrillMrosDevPubReqType *pub_req_table;
+	AthrillMrosDevSubReqType *sub_req_table;
+} LegacyState;
+
+#define legacy_data ((LegacyState *)can_device_state()->legacy_state)
+#define rx_queue_max (legacy_data->rx_queue_max)
+#define can_bus_ros_rx_buffer (legacy_data->can_bus_ros_rx_buffer)
+#define can_bus_ros_pub_topic (legacy_data->can_bus_ros_pub_topic)
+#define can_bus_ros_sub_topic (legacy_data->can_bus_ros_sub_topic)
+#define mros_pub_req_num (legacy_data->mros_pub_req_num)
+#define mros_sub_req_num (legacy_data->mros_sub_req_num)
+#define pub_req_table (legacy_data->pub_req_table)
+#define sub_req_table (legacy_data->sub_req_table)
+
+static void destroy(void);
+static bool configured(CanChannelIdType cid);
+static void can_bus_operation_impl_ros_init(void);
+static bool can_bus_operation_impl_ros_rx_is_arrived(CanChannelIdType cid);
+static bool can_bus_operation_impl_ros_rx_receive(CanChannelIdType cid, CanDataType *data);
+static Std_ReturnType can_bus_operation_impl_ros_tx_start_send(CanChannelIdType cid, CanDataType *data);
+static bool can_bus_operation_impl_ros_tx_is_done(CanChannelIdType cid);
+
+const CanBusOperationType can_bus_operation_impl_ros = {
+	.destroy = destroy,
+	.configured = configured,
+	.init = can_bus_operation_impl_ros_init,
+	.rx.is_arrived = can_bus_operation_impl_ros_rx_is_arrived,
+	.rx.receive = can_bus_operation_impl_ros_rx_receive,
+	.tx.start_send = can_bus_operation_impl_ros_tx_start_send,
+	.tx.is_done = can_bus_operation_impl_ros_tx_is_done,
+};
+
 static void can_bus_ros_rx_buffer_init(void)
 {
 	CanChannelIdType cid;
@@ -119,36 +153,19 @@ static bool can_bus_ros_rx_buffer_get(CanChannelIdType cid, CanDataType *data)
 	return TRUE;
 }
 
-
 typedef enum {
 	mRosTopicType_PUB = 0,
 	mRosTopicType_SUB
 } mRosTopicType;
 
-static uint32 mros_pub_req_num = 0;
-static AthrillMrosDevPubReqType *pub_req_table;
-
 static void topic_callback(const char *data, int datalen);
-static uint32 mros_sub_req_num = 0;
-static AthrillMrosDevSubReqType *sub_req_table;
-
-typedef struct {
-	CanChannelIdType 	cid;
-	uint32				ide;
-	uint32				rtr;
-	uint32				dlc;
-	uint32				canid;
-} CanBusRosTopicType;
-
-static CanBusRosTopicType *can_bus_ros_pub_topic;
-static CanBusRosTopicType *can_bus_ros_sub_topic;
 
 static void device_parse_can_config(mRosTopicType type, const char* fmt_num, const char* fmt_topic)
 {
 	uint32 i;
 	uint32 param_num;
 	Std_ReturnType err;
-	static char parameter[4096];
+	char parameter[4096];
 	char *param_value;
 
 	err = cpuemu_get_devcfg_value(fmt_num, &param_num);
@@ -212,16 +229,27 @@ static void device_parse_can_config(mRosTopicType type, const char* fmt_num, con
 
 static void can_bus_operation_impl_ros_init(void)
 {
+	can_device_state()->legacy_state = calloc(1, sizeof(LegacyState));
+	if (can_device_state()->legacy_state == NULL) {
+		return;
+	}
+	rx_queue_max = 256U;
 	int err;
 
 	set_athrill_task();
 
-	(void)cpuemu_get_devcfg_value("DEBUG_FUNC_CAN_RX_QUEUE_SIZE ", &rx_queue_max);
+	(void)cpuemu_get_devcfg_value("DEBUG_FUNC_CAN_RX_QUEUE_SIZE", &rx_queue_max);
+	if (!rx_queue_max) {
+		rx_queue_max = 256U;
+	}
 	can_bus_ros_rx_buffer_init();
 
 	device_parse_can_config(mRosTopicType_PUB, "DEBUG_FUNC_MROS_TOPIC_PUB_NUM", "DEBUG_FUNC_MROS_TOPIC_PUB_%d");
 	device_parse_can_config(mRosTopicType_SUB, "DEBUG_FUNC_MROS_TOPIC_SUB_NUM", "DEBUG_FUNC_MROS_TOPIC_SUB_%d");
 
+	if (mros_pub_req_num == 0 && mros_sub_req_num == 0) {
+		return;
+	}
 	err = athrill_mros_device_pub_register(pub_req_table, mros_pub_req_num);
 	if (err < 0) {
 		printf("error: athrill_mros_device_pub_register()\n");
@@ -240,14 +268,12 @@ static void can_bus_operation_impl_ros_init(void)
 	return;
 }
 
-
-
 static void topic_callback(const char *data, int datalen)
 {
 	mRosCallbackTopicIdType topic_id = ros_topic_callback_topic_id();
 	int i;
 	int copylen;
-	CanDataType can_data;
+	CanDataType can_data = {0};
 	CanChannelIdType cid;
 
 	for (i = 0; i < mros_sub_req_num; i++) {
@@ -278,7 +304,6 @@ static void topic_callback(const char *data, int datalen)
 	can_bus_ros_rx_buffer_put(cid, &can_data);
 	return;
 }
-
 
 static bool can_bus_operation_impl_ros_rx_is_arrived(CanChannelIdType cid)
 {
@@ -323,5 +348,29 @@ static bool can_bus_operation_impl_ros_tx_is_done(CanChannelIdType cid)
 	return TRUE;
 }
 
+static bool configured(CanChannelIdType cid)
+{
+	for (uint32 i = 0; i < mros_pub_req_num; i++) {
+		if (can_bus_ros_pub_topic[i].cid == cid) {
+			return TRUE;
+		}
+	}
+	for (uint32 i = 0; i < mros_sub_req_num; i++) {
+		if (can_bus_ros_sub_topic[i].cid == cid) {
+			return TRUE;
+		}
+	}
+	return FALSE;
+}
 
-
+static void destroy(void)
+{
+	for (CanChannelIdType cid = 0; cid < CAN_CHANNEL_NUM; cid++) {
+		free(can_bus_ros_rx_buffer[cid].bufferp);
+	}
+	free(can_bus_ros_pub_topic);
+	free(can_bus_ros_sub_topic);
+	free(pub_req_table);
+	free(sub_req_table);
+	free(legacy_data);
+}

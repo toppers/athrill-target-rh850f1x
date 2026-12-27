@@ -104,7 +104,6 @@
 #define UDnCH4	4
 #define UDnCH5	5
 
-#define UDnChannelNum	4
 
 #define UDxCH_OFFSET	0x40
 #define RLIN_GET_CHANNEL(addr)		(((addr) - RLIN3x_BASE) / UDxCH_OFFSET)
@@ -203,7 +202,7 @@
 
 static inline uint16 serial_rlin3x_get_rx_intno(uint8 ch)
 {
-	uint16 intno;
+	uint16 intno = 0;
 	switch (ch){
 		case UDnCH0:
 			intno = RLIN30_RX_INTNO;
@@ -228,7 +227,7 @@ static inline uint16 serial_rlin3x_get_rx_intno(uint8 ch)
 
 static inline uint16 serial_rlin3x_get_tx_intno(uint8 ch)
 {
-	uint16 intno;
+	uint16 intno = 0;
 	switch (ch){
 		case UDnCH0:
 			intno = RLIN30_TX_INTNO;

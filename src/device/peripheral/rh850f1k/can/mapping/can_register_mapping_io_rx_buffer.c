@@ -39,6 +39,7 @@
  *
  *  $Id$
  */
+#include "can_state.h"
 #include "can_register_mapping_io.h"
 #include "can_register.h"
 #include "can_buffer.h"
@@ -103,7 +104,7 @@ void can_register_mapping_io_RSCANnRMNDy(CanRegisterIoType io_type, CanRegisterI
 	}
 	else { /* CanRegisterIo_Write */
 		can_register_read_data32(CAN_REG_GET_ALIGNED_ADDR(arg->address), &data);
-		can_rx_buffer_control.rx_msgin_flag[index] = data;
+		can_rx_buffer_control.rx_msgin_flag[index] &= data;
 	}
 	return;
 }

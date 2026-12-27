@@ -64,9 +64,9 @@ typedef enum {
 /* mpu type */
 /* common */
 typedef struct {
-	bool		read;
-	bool		write;
-	bool		exec;
+	std_bool		read;
+	std_bool		write;
+	std_bool		exec;
 } TargetMpuEnableAccessType;
 
 /* error */
@@ -74,10 +74,10 @@ typedef struct {
 typedef struct {
 	TargetMpuAccessType				access_type;
 	TargetMpuExceptionErrorCodeType	exception_error_code;
-	bool	is_sv_mode;
-	bool	is_bl_error;
-	bool	is_ms_error;
-	bool	is_rmw_error;
+	std_bool	is_sv_mode;
+	std_bool	is_bl_error;
+	std_bool	is_ms_error;
+	std_bool	is_rmw_error;
 } TargetMpuExceptionErrorintcInfoType;
 
 
@@ -85,7 +85,7 @@ typedef struct {
 	TargetMpuExceptionErrorintcInfoType			intc_error_info;
 	uint32										error_addr;
 	OpCodeId									op_codeid;
-	bool										is_error_occurred;
+	std_bool										is_error_occurred;
 } TargetMpuExceptionErrorInfoType;
 
 
@@ -94,18 +94,19 @@ typedef struct {
 typedef struct {
 	uint32		addr_start;
 	uint32		addr_end;
-	bool		is_enable;
+	std_bool		is_enable;
 	TargetMpuEnableAccessType	is_enable_access_sv;
 	TargetMpuEnableAccessType	is_enable_access_um;
-	bool	is_enable_apply_config;
+	std_bool	is_enable_apply_config;
 	uint16	asid;
 } TargetMpuConfigType;
 
 typedef struct {
 	TargetMpuExceptionErrorInfoType		excption_error_info;
 	ObjectContainerType					*permission_region;
-	bool								is_enable_mpu;
-	bool								is_enable_sv;
+	std_bool								is_enable_mpu;
+	std_bool								is_enable_sv;
+	std_bool								supervisor_table_read;
 	TargetMpuEnableAccessType			is_enable_outside_protection_region;
 } TargetMpuType;
 

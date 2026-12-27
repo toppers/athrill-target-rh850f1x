@@ -1,0 +1,6 @@
+buses:
+  - name: line
+    type: can
+    bits_per_second: 250000
+    cycle_us: 1
+    delay_us: 0

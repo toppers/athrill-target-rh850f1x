@@ -69,22 +69,21 @@ int op_exec_st_dw_14(TargetCoreType *cpu)
 	}
 
 	disp = op_sign_extend(22, (cpu->decoded_code->type14.disp_high << 7U) | cpu->decoded_code->type14.disp_low);
-	addr = cpu->reg.r[reg1] + disp;
-	if ((reg1 == CPU_REG_SP) && cpu_may_store_on_stack_overflow(cpu->reg.r[reg1], disp) == TRUE) {
-		printf("ERROR: found stack overflow\n");
-		return -1;
-	}
+	addr = (uint32)cpu->reg.r[reg1] + disp;
 
+	if (op_alignment_fault(cpu, addr, 8U, MPU_TARGET_ACCESS_WRITE, OP_ALIGN_STRICT)) {
+		return 0;
+	}
 	has_permission = target_mpu_has_permission(cpu, MPU_TARGET_ACCESS_WRITE, addr, 8U);
 	if (!(has_permission)) {
 		return -1;
 	}
 
-	err = bus_put_data32(cpu->core_id, addr, (sint32)cpu->reg.r[reg3]);
+	err = op_store(cpu, addr, 4U, cpu->reg.r[reg3]);
 	if (err != STD_E_OK) {
 		return -1;
 	}
-	err = bus_put_data32(cpu->core_id, (addr + 4U), (sint32)cpu->reg.r[reg3plus1]);
+	err = op_store(cpu, (addr + 4U), 4U, cpu->reg.r[reg3plus1]);
 	if (err != STD_E_OK) {
 		return -1;
 	}

@@ -1,180 +1,111 @@
 #include "concrete_executor/target/dbg_target_serial.h"
 #include "tcp/tcp_server.h"
 #include "tcp/tcp_connection.h"
-#include "comm_buffer.h"
-#include "athrill_mpthread.h"
-#include "assert.h"
-
-#include <unistd.h>
+#include "device.h"
 #include <stdio.h>
-#include <string.h>
 #include <stdlib.h>
+#ifdef OS_LINUX
+#include <poll.h>
+#include <sys/socket.h>
+#endif
 
-typedef struct {
-	MpthrIdType			id;
-	MpthrOperationType	op;
-} DbgSerialTcpThreadType;
-
-typedef struct {
-	DbgSerialTcpThreadType	thread;
-	CommFifoBufferType		fifo;
-	CommBufferType			rcvbuffer;
-	TcpServerType			server;
-	TcpConnectionType		connection;
+typedef struct DbgSerialTcp {
+	TcpServerType server;
+	TcpConnectionType connection;
 } DbgSerialTcpType;
-
-#define DBG_SERIAL_TCP_BUFFER_SIZE	1024
-static uint8 dbg_serial_channel_num = 0;
-static DbgSerialTcpType *dbg_serial_tcp;
-static Std_ReturnType dbg_serail_get_channel(MpthrIdType id, uint8 *channel)
-{
-	uint32 i;
-	for (i = 0; i < dbg_serial_channel_num; i++) {
-		if (dbg_serial_tcp[i].thread.id == id) {
-			*channel = i;
-			return STD_E_OK;
-		}
-	}
-	return STD_E_NOENT;
-}
-
-static Std_ReturnType dbg_serial_op_do_init(MpthrIdType id)
-{
-	return STD_E_OK;
-}
-
-static void dbg_serial_do_transfer(uint8 channel, uint32 size)
-{
-	uint32 off = 0;
-	uint32 res;
-	Std_ReturnType err;
-
-	do {
-		mpthread_lock(dbg_serial_tcp[channel].thread.id);
-		err = comm_fifo_buffer_add(&dbg_serial_tcp[channel].fifo, &dbg_serial_tcp[channel].rcvbuffer.data[off], size, &res);
-		mpthread_unlock(dbg_serial_tcp[channel].thread.id);
-		if (err != STD_E_OK) {
-			usleep(500 * 1000); /* 500msec */
-		}
-		off += res;
-	} while (off < size);
-	return;
-}
-
-static Std_ReturnType dbg_serial_do_recv(uint8 channel)
-{
-	Std_ReturnType err;
-	uint32 res;
-
-	while (TRUE) {
-		err = tcp_connection_receive(&dbg_serial_tcp[channel].connection, dbg_serial_tcp[channel].rcvbuffer.data, dbg_serial_tcp[channel].rcvbuffer.max_size, &res);
-		if (err != STD_E_OK) {
-			printf("SERIAL TCP CONNECTION INFO(channel=%u): receive error\n", channel);
-			return err;
-		}
-		dbg_serial_do_transfer(channel, res);
-	}
-}
-
-static Std_ReturnType dbg_serial_op_do_proc(MpthrIdType id)
-{
-	uint8 channel;
-	Std_ReturnType err;
-
-	err = dbg_serail_get_channel(id, &channel);
-	ASSERT(err == STD_E_OK);
-
-	while (TRUE) {
-		err = tcp_server_accept((const TcpServerType *)&dbg_serial_tcp[channel].server, &dbg_serial_tcp[channel].connection);
-		if (err != STD_E_OK) {
-			continue;
-		}
-		printf("SERIAL TCP SERVER INFO(channel=%u:server-port=%u): connected\n", channel, dbg_serial_tcp[channel].server.config.server_port);
-
-		(void)dbg_serial_do_recv(channel);
-		tcp_connection_close(&dbg_serial_tcp[channel].connection);
-	}
-	return STD_E_OK;
-}
 
 Std_ReturnType dbg_serial_init_tcp(uint8 channel_num)
 {
-	uint32 i;
-
-	dbg_serial_tcp = malloc(sizeof(DbgSerialTcpType) * channel_num);
-	if (dbg_serial_tcp == NULL) {
+	Rh850DebuggerStateType *debugger = &virtual_cpu.target_state.device.debugger;
+	debugger->tcp = calloc(channel_num, sizeof(DbgSerialTcpType));
+	if (debugger->tcp == NULL) {
 		return STD_E_INVALID;
 	}
-	memset(dbg_serial_tcp, 0, sizeof(DbgSerialTcpType) * channel_num);
-	dbg_serial_channel_num = channel_num;
-	for (i = 0; i < channel_num; i++) {
-		dbg_serial_tcp[i].thread.id = -1;
+	debugger->channel_num = channel_num;
+	for (uint8 i = 0; i < channel_num; i++) {
+		debugger->tcp[i].server.socket.fd = -1;
+		debugger->tcp[i].connection.socket.fd = -1;
 	}
 	return STD_E_OK;
 }
 
 Std_ReturnType dbg_serial_open_tcp(uint8 channel, uint32 server_portno)
 {
-	Std_ReturnType err;
-	TcpServerConfigType config;
+	Rh850DebuggerStateType *debugger = &virtual_cpu.target_state.device.debugger;
+	TcpServerConfigType config = { .server_port = server_portno };
+	return tcp_server_create(&config, &debugger->tcp[channel].server);
+}
 
-	//buffer
-	err = comm_fifo_buffer_create(DBG_SERIAL_TCP_BUFFER_SIZE, &dbg_serial_tcp[channel].fifo);
-	ASSERT(err == STD_E_OK);
-	err = comm_buffer_create(DBG_SERIAL_TCP_BUFFER_SIZE, &dbg_serial_tcp[channel].rcvbuffer);
-	ASSERT(err == STD_E_OK);
+void dbg_serial_destroy_tcp(Rh850DebuggerStateType *debugger)
+{
+	for (uint8 i = 0; i < debugger->channel_num; i++) {
+		tcp_connection_close(&debugger->tcp[i].connection);
+		tcp_server_close(&debugger->tcp[i].server);
+	}
+	free(debugger->tcp);
+	debugger->tcp = NULL;
+	debugger->channel_num = 0;
+}
 
-	//server
-	config.server_port = server_portno;
-	err = tcp_server_create((const TcpServerConfigType *)&config, &dbg_serial_tcp[channel].server);
-	ASSERT(err == STD_E_OK);
-
-	//thread
-	dbg_serial_tcp[channel].thread.op.do_init = dbg_serial_op_do_init;
-	dbg_serial_tcp[channel].thread.op.do_proc = dbg_serial_op_do_proc;
-	err = mpthread_register(&dbg_serial_tcp[channel].thread.id, &dbg_serial_tcp[channel].thread.op);
-	ASSERT(err == STD_E_OK);
-
-	err = mpthread_start_proc(dbg_serial_tcp[channel].thread.id);
-	ASSERT(err == STD_E_OK);
-
-	return STD_E_OK;
+/* The CPU thread owns the sockets. Polling keeps teardown independent of a peer. */
+static bool connected(DbgSerialTcpType *tcp)
+{
+	if (tcp->connection.connected) {
+		return TRUE;
+	}
+#ifdef OS_LINUX
+	struct pollfd listener = { .fd = tcp->server.socket.fd, .events = POLLIN };
+	if (poll(&listener, 1, 0) <= 0 || !(listener.revents & POLLIN)) {
+		return FALSE;
+	}
+#else
+	fd_set ready;
+	struct timeval timeout = { 0, 0 };
+	FD_ZERO(&ready);
+	FD_SET(tcp->server.socket.fd, &ready);
+	if (select(0, &ready, NULL, NULL, &timeout) <= 0) {
+		return FALSE;
+	}
+#endif
+	if (tcp_server_accept(&tcp->server, &tcp->connection) != STD_E_OK) {
+		return FALSE;
+	}
+#ifdef SO_NOSIGPIPE
+	int enabled = 1;
+	setsockopt(tcp->connection.socket.fd, SOL_SOCKET, SO_NOSIGPIPE, &enabled, sizeof(enabled));
+#endif
+	return TRUE;
 }
 
 bool dbg_serial_getchar_tcp(uint8 channel, uint8 *data)
 {
-	Std_ReturnType ret;
-	uint32 res;
-
-	mpthread_lock(dbg_serial_tcp[channel].thread.id);
-	while (TRUE) {
-		ret = comm_fifo_buffer_get(&dbg_serial_tcp[channel].fifo, (char*)data, 1U, &res);
-		if (ret != STD_E_OK) {
-			mpthread_unlock(dbg_serial_tcp[channel].thread.id);
+	DbgSerialTcpType *tcp = &virtual_cpu.target_state.device.debugger.tcp[channel];
+	uint32 size;
+	if (!connected(tcp)) {
+		return FALSE;
+	}
+	do {
+		if (tcp_connection_receive_nblk(&tcp->connection, (char *)data, 1U, &size) != STD_E_OK) {
+			if (!tcp->connection.connected) {
+				tcp_connection_close(&tcp->connection);
+			}
 			return FALSE;
 		}
-		if ((*data) == '\r') {
-			continue;
-		}
-		else {
-			break;
-		}
-	}
-	mpthread_unlock(dbg_serial_tcp[channel].thread.id);
-
+	} while (*data == '\r');
 	return TRUE;
 }
 
 bool dbg_serial_putchar_tcp(uint8 channel, uint8 data)
 {
-	Std_ReturnType ret;
-	uint32 res;
-	if (dbg_serial_tcp[channel].connection.connected == FALSE) {
+	DbgSerialTcpType *tcp = &virtual_cpu.target_state.device.debugger.tcp[channel];
+	uint32 size;
+	if (!connected(tcp)) {
 		return FALSE;
 	}
-	ret = tcp_connection_send(&dbg_serial_tcp[channel].connection, (char*)&data, 1U, &res);
-	if (ret != STD_E_OK) {
-		printf("SERIAL TCP CONNECTION INFO(channel=%u): send error\n", channel);
+	if (tcp_connection_send_nblk(&tcp->connection, (char *)&data, 1U, &size) != STD_E_OK) {
+		if (!tcp->connection.connected) {
+			tcp_connection_close(&tcp->connection);
+		}
 		return FALSE;
 	}
 	return TRUE;

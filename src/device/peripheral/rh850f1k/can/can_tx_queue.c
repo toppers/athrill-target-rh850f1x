@@ -40,9 +40,8 @@
  *  $Id$
  */
 
+#include "can_state.h"
 #include "can_tx_queue.h"
-
-CanTxQueueType can_tx_queue[CAN_CHANNEL_NUM];
 
 Std_ReturnType can_txque_peek_txdata(CanChannelIdType cid, CanBufferIdxType txbufno, CanDataType *txdata)
 {
@@ -75,7 +74,6 @@ void can_txque_put_txdata(CanChannelIdType cid)
 	if (can_tx_queue[cid].control.reqbufnum >= maxquelen) {
 		return;
 	}
-	can_tx_queue[cid].control.reqbufnum++;
 	count = maxquelen;
 	bufno = (CAN_TX_CHANNEL_BUFFER_NUM - 1U);
 	while (count > 0) {
@@ -88,6 +86,7 @@ void can_txque_put_txdata(CanChannelIdType cid)
 	if (count == 0) {
 		return;
 	}
+	can_tx_queue[cid].control.reqbufnum++;
 	can_tx_queue[cid].control.tx_data[bufno].tx_req = TRUE;
 	can_txbuffer_ref_data(&can_tx_buffer_control.buf[cid][CAN_TX_CHANNEL_BUFFER_NUM - 1U], &can_tx_queue[cid].control.tx_data[bufno].data);
 
@@ -96,11 +95,6 @@ void can_txque_put_txdata(CanChannelIdType cid)
 	}
 	can_tx_queue[cid].status.is_empty = FALSE;
 	return;
-}
-
-Std_ReturnType can_txque_get_txdata(CanChannelIdType cid, CanBufferIdxType txbufno, CanDataType *txdata)
-{
-	return can_txque_peek_txdata(cid, txbufno, txdata);
 }
 
 Std_ReturnType can_txque_notify_txdone(CanChannelIdType cid, CanBufferIdxType txbufno)

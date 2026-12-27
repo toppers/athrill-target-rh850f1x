@@ -47,7 +47,7 @@
 #if 0 /* for test */
 void debug_map_print(void)
 {
-	CanRegisterMappingType *map;
+	const CanRegisterMappingType *map;
 	int i;
 	uint32 end_addr;
 
@@ -66,9 +66,9 @@ void debug_map_print(void)
 }
 #endif
 
-static CanRegisterMappingType *search_map(uint32 address, uint32 size)
+static const CanRegisterMappingType *search_map(uint32 address, uint32 size)
 {
-	CanRegisterMappingType *map;
+	const CanRegisterMappingType *map;
 	int i;
 	uint32 end_addr;
 
@@ -96,13 +96,21 @@ static CanRegisterMappingType *search_map(uint32 address, uint32 size)
 void can_register_mapping_write_data(uint32 address, uint32 size)
 {
 	CanRegisterIoArgType arg;
-	CanRegisterMappingType *map = search_map(address, size);
+	const CanRegisterMappingType *map = search_map(address, size);
 	if (map == NULL) {
 		printf("ERROR: can not WRITE HIT CAN address:0x%x %u\n", address, size);
 		return;
 	}
 	arg.address = address;
 	arg.size = size;
+	if (map->register_unit_size == 1U && size > 1U) {
+		arg.size = 1U;
+		for (uint32 i = 0; i < size; i++) {
+			arg.address = address + i;
+			map->io(CanRegisterIo_Write, &arg);
+		}
+		return;
+	}
 	map->io(CanRegisterIo_Write, &arg);
 	return;
 }
@@ -110,13 +118,21 @@ void can_register_mapping_write_data(uint32 address, uint32 size)
 void can_register_mapping_read_data(uint32 address, uint32 size)
 {
 	CanRegisterIoArgType arg;
-	CanRegisterMappingType *map = search_map(address, size);
+	const CanRegisterMappingType *map = search_map(address, size);
 	if (map == NULL) {
 		printf("ERROR: can not READ HIT CAN address:0x%x %u\n", address, size);
 		return;
 	}
 	arg.address = address;
 	arg.size = size;
+	if (map->register_unit_size == 1U && size > 1U) {
+		arg.size = 1U;
+		for (uint32 i = 0; i < size; i++) {
+			arg.address = address + i;
+			map->io(CanRegisterIo_Read, &arg);
+		}
+		return;
+	}
 	map->io(CanRegisterIo_Read, &arg);
 	return;
 }

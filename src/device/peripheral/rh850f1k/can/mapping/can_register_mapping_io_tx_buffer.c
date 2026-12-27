@@ -39,6 +39,7 @@
  *
  *  $Id$
  */
+#include "can_state.h"
 #include "can_register_mapping_io.h"
 #include "can_register.h"
 #include "can_buffer.h"
@@ -54,6 +55,8 @@ void can_register_reset_tx_buffer(CanRegisterResetType type)
 		for (cid = 0U; cid < CAN_CHANNEL_NUM; cid++) {
 			for (bid = 0U; bid < CAN_TX_CHANNEL_BUFFER_NUM; bid++) {
 				can_tx_buffer_control.buf[cid][bid].ctrl.req_tx = FALSE;
+				can_tx_buffer_control.buf[cid][bid].ctrl.abort = FALSE;
+				can_tx_buffer_control.buf[cid][bid].ctrl.one_shot = FALSE;
 				can_tx_buffer_control.buf[cid][bid].status.result = 0U;
 				can_tx_buffer_control.buf[cid][bid].status.sending = FALSE;
 				can_tx_buffer_control.buf[cid][bid].id.ide = FALSE;
@@ -74,6 +77,8 @@ void can_register_reset_tx_buffer(CanRegisterResetType type)
 		for (cid = 0U; cid < CAN_CHANNEL_NUM; cid++) {
 			for (bid = 0U; bid < CAN_TX_CHANNEL_BUFFER_NUM; bid++) {
 				can_tx_buffer_control.buf[cid][bid].ctrl.req_tx = FALSE;
+				can_tx_buffer_control.buf[cid][bid].ctrl.abort = FALSE;
+				can_tx_buffer_control.buf[cid][bid].ctrl.one_shot = FALSE;
 				can_tx_buffer_control.buf[cid][bid].status.result = 0U;
 				can_tx_buffer_control.buf[cid][bid].status.sending = FALSE;
 			}
@@ -87,6 +92,8 @@ void can_register_reset_tx_buffer_channel(CanChannelIdType cid)
 
 	for (bid = 0U; bid < CAN_TX_CHANNEL_BUFFER_NUM; bid++) {
 		can_tx_buffer_control.buf[cid][bid].ctrl.req_tx = FALSE;
+		can_tx_buffer_control.buf[cid][bid].ctrl.abort = FALSE;
+		can_tx_buffer_control.buf[cid][bid].ctrl.one_shot = FALSE;
 		can_tx_buffer_control.buf[cid][bid].status.result = 0U;
 		can_tx_buffer_control.buf[cid][bid].status.sending = FALSE;
 	}
@@ -98,14 +105,20 @@ void can_register_mapping_io_RSCANnTMCp(CanRegisterIoType io_type, CanRegisterIo
 	CanChannelIdType cid = index / CAN_TX_CHANNEL_BUFFER_NUM;
 	CanBufferIdxType bid = index % CAN_TX_CHANNEL_BUFFER_NUM;
 
+	CanTxBufferType *buffer = &can_tx_buffer_control.buf[cid][bid];
 	if (io_type == CanRegisterIo_Read) {
-		//0 TMTR
-		CAN_REG_UPDATE_REG_BIT(can_tx_buffer_control.buf[cid][bid].ctrl.req_tx, 0U, data);
+		data = buffer->ctrl.req_tx | (buffer->ctrl.abort << 1U) | (buffer->ctrl.one_shot << 2U);
 		can_register_write_data8(arg->address, data);
 	}
-	else { /* CanRegisterIo_Write */
+	else {
 		can_register_read_data8(arg->address, &data);
-		CAN_REG_UPDATE_MODEL_FLAG(data, 0U, can_tx_buffer_control.buf[cid][bid].ctrl.req_tx);
+		if (!buffer->ctrl.req_tx && (data & 1U) && !buffer->status.result) {
+			buffer->ctrl.req_tx = TRUE;
+			buffer->ctrl.one_shot = (data & 4U) != 0;
+		}
+		if (buffer->ctrl.req_tx && (data & 2U)) {
+			can_tx_abort(cid, bid);
+		}
 	}
 	return;
 }
@@ -116,6 +129,7 @@ void can_register_mapping_io_RSCANnTMSTSp(CanRegisterIoType io_type, CanRegister
 	CanChannelIdType cid = index / CAN_TX_CHANNEL_BUFFER_NUM;
 	CanBufferIdxType bid = index % CAN_TX_CHANNEL_BUFFER_NUM;
 	if (io_type == CanRegisterIo_Read) {
+		CAN_REG_UPDATE_REG_BIT(can_tx_buffer_control.buf[cid][bid].ctrl.abort, 4U, data);
 		//3 TMTRM
 		CAN_REG_UPDATE_REG_BIT(can_tx_buffer_control.buf[cid][bid].ctrl.req_tx, 3U, data);
 		//2、 1 TMTRF[1:0]
@@ -128,7 +142,9 @@ void can_register_mapping_io_RSCANnTMSTSp(CanRegisterIoType io_type, CanRegister
 	else { /* CanRegisterIo_Write */
 		can_register_read_data8(arg->address, &data);
 		//2、 1 TMTRF[1:0]
-		can_tx_buffer_control.buf[cid][bid].status.result = CAN_REG_GET_MASK_DATA(data >> 1U, 0x3);
+		if ((data & 6U) == 0) {
+			can_tx_buffer_control.buf[cid][bid].status.result = 0;
+		}
 	}
 	return;
 }
@@ -168,6 +184,7 @@ void can_register_mapping_io_RSCANnTMIDp(CanRegisterIoType io_type, CanRegisterI
 		CAN_REG_UPDATE_REG_BIT(can_tx_buffer_control.buf[cid][bid].id.ide, 31U, data);
 		// 30 TMRTR
 		CAN_REG_UPDATE_REG_BIT(can_tx_buffer_control.buf[cid][bid].id.rtr, 30U, data);
+		CAN_REG_UPDATE_REG_BIT(can_tx_buffer_control.buf[cid][bid].id.history, 29U, data);
 		// 28 ～ 0 TMID [28:0]
 		data |= can_tx_buffer_control.buf[cid][bid].id.id;
 
@@ -179,6 +196,7 @@ void can_register_mapping_io_RSCANnTMIDp(CanRegisterIoType io_type, CanRegisterI
 		CAN_REG_UPDATE_MODEL_FLAG(data, 31U, can_tx_buffer_control.buf[cid][bid].id.ide);
 		// 30 TMRTR
 		CAN_REG_UPDATE_MODEL_FLAG(data, 30U, can_tx_buffer_control.buf[cid][bid].id.rtr);
+		CAN_REG_UPDATE_MODEL_FLAG(data, 29U, can_tx_buffer_control.buf[cid][bid].id.history);
 		// 28 ～ 0 TMID [28:0]
 		can_tx_buffer_control.buf[cid][bid].id.id = CAN_REG_GET_MASK_DATA(data, 0x1FFFFFFF);
 	}

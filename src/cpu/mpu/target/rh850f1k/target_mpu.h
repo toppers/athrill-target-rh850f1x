@@ -49,7 +49,7 @@ extern void mpu_set_config(TargetCoreType *cpu);
 
 extern bool mpu_is_enable_protection_region(TargetCoreType *cpu, TargetMpuConfigType* region_config);
 extern bool mpu_is_apply_protection_region(TargetCoreType *cpu, TargetMpuConfigType* region_config);
-extern bool mpu_has_permission_access_type(TargetCoreType *cpu, TargetMpuAccessType access_type, TargetMpuConfigType* region_config);
+extern bool mpu_has_permission_access_type(bool user, TargetMpuAccessType access_type, TargetMpuConfigType* region_config);
 extern bool mpu_has_permission_access_region(TargetCoreType *cpu, TargetMpuAccessType access_type, uint32 addr, uint32 size, TargetMpuConfigType** region_config, uint8 enable_region_num);
 
 extern void mpu_set_error(TargetCoreType *cpu);

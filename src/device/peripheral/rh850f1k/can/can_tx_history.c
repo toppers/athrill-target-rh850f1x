@@ -39,9 +39,9 @@
  *
  *  $Id$
  */
+#include "can_state.h"
 #include "can_tx_history.h"
 
-CanTxHistoryType can_tx_history[CAN_CHANNEL_NUM];
 
 Std_ReturnType can_txhl_put_thldata(CanChannelIdType cid, CanTxHistoryDataType *thldata)
 {

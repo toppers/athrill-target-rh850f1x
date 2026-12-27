@@ -47,8 +47,6 @@
 #include "canbus/can_bus.h"
 #include "can_mode_global.h"
 
-extern void can_rx_init(CanBusOperationType *canbus_op);
-extern void can_rx_proc(void);
-
+extern void can_rx_deliver(CanChannelIdType cid, CanDataType *data);
 
 #endif /* _CAN_RX_H_ */

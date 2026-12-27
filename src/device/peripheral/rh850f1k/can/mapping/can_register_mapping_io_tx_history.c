@@ -39,6 +39,7 @@
  *
  *  $Id$
  */
+#include "can_state.h"
 #include "can_register_mapping_io.h"
 #include "can_register.h"
 #include "can_buffer.h"
@@ -74,6 +75,11 @@ void can_register_mapping_io_RSCANnTHLCCm(CanRegisterIoType io_type, CanRegister
 		CAN_REG_UPDATE_MODEL_FLAG(data, 9U, can_tx_history[index].config.select_intr_factor);
 		CAN_REG_UPDATE_MODEL_FLAG(data, 8U, can_tx_history[index].config.enable_intr);
 		CAN_REG_UPDATE_MODEL_FLAG(data, 0U, can_tx_history[index].config.enable_history);
+		if (!can_tx_history[index].config.enable_history) {
+			CAN_FIFO_CLEAR(&can_tx_history[index].fifo_control);
+			can_tx_history[index].status.thl_empty = TRUE;
+			can_tx_history[index].status.thl_full = FALSE;
+		}
 	}
 	return;
 }
@@ -125,7 +131,7 @@ void can_register_mapping_io_RSCANnTHLACCm(CanRegisterIoType io_type, CanRegiste
 {
 	uint32 data = 0x0;
 	uint32 index = CAN_REG_GROUP_INDEX(arg->address, CAN_REG_RSCANnTHLACCm(0), 4U);
-	CanTxHistoryDataType thldata;
+	CanTxHistoryDataType thldata = {0};
 
 	if (io_type == CanRegisterIo_Read) {
 		can_txhl_peek_thldata(index, &thldata);

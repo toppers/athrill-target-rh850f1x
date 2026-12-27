@@ -142,8 +142,7 @@ extern void can_register_mapping_io_RSCANnTMIECy(CanRegisterIoType io_type, CanR
 /*
  * 送信バッファステータス関連レジスタ
  */
-extern void can_register_mapping_io_RSCANnTMTRSTSy(CanRegisterIoType io_type, CanRegisterIoArgType *arg);
-extern void can_register_mapping_io_RSCANnTMTCSTSy(CanRegisterIoType io_type, CanRegisterIoArgType *arg);
+extern void can_register_mapping_io_tx_status(CanRegisterIoType io_type, CanRegisterIoArgType *arg);
 
 
 /*

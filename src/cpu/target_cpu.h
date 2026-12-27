@@ -448,7 +448,7 @@ static inline CpuSystemRegisterDataType *sys_get_cpu_base(CpuRegisterType *reg) 
 }
 
 typedef struct {
-	bool				is_code_exception;
+	std_bool				is_code_exception;
 	ExceptionIdType		exception_type;
 } CodeExceptionType;
 
@@ -456,18 +456,23 @@ typedef struct {
 	uint32					real_elaps;
 	CoreIdType				core_id;
 	CpuRegisterType 		reg;
-	bool					is_halt;
+	std_bool					is_halt;
 	uint16 					*current_code;
-	OpDecodedCodeType		*decoded_code;
+	OpDecodedCodeType		*decoded_code;	/* of the code cache, or uncached_code */
 	CodeExceptionType		current_code_exception;
-	bool					fatal_error;
+	std_bool					fatal_error;
 	TargetMpuType			mpu;
+	uint32					link_addr;
+	std_bool				link_valid;
+	OpDecodedCodeType		uncached_code;	/* the instruction, where the code cache has no place for it */
 } TargetCoreType;
 
+extern void cpu_clear_link(TargetCoreType *cpu);
 extern uint32 cpu_get_pc(const TargetCoreType *core);
 extern uint32 cpu_get_sp(const TargetCoreType *core);
 
 extern void fpu_sync_sysreg(TargetCoreType *cpu, uint32 regid, uint32 selid);
+extern std_bool fpu_check_cu0(TargetCoreType *cpu);
 
 #define SYS_ISSET_BIT(data32p, bitpos)                  ( (*(data32p)) & (1U << (bitpos)) )
 #define SYS_SET_BIT(data32p, bitpos)    \

@@ -64,7 +64,7 @@ static  uint32 intc_get_exception_code(CoreIdType coreId, uint32 exno, uint32 in
 static bool intc_is_user_intr_masked(CoreIdType coreId, uint32 intno);
 static void intc_set_user_intr_state_priority_degree_masked (CoreIdType coreId, bool flag);
 
-IntcControlRegisterOperationType intc_control_register_op = {
+const IntcControlRegisterOperationType intc_control_register_op = {
 		.get_exception_priority_level 				= intc_get_exception_priority_level,
 		.get_exception_priority_degree 				= intc_get_exception_priority_degree,
 		.get_current_user_intr_priority_degree		= intc_get_current_user_intr_priority_degree,
@@ -82,7 +82,7 @@ IntcControlRegisterOperationType intc_control_register_op = {
 		.reset_registers							= intc_reset_registers,
 };
 
-ExceptionType exception_config[ExceptionId_Num] = {
+const ExceptionType exception_config[ExceptionId_Num] = {
 		{
 			.name = "RESET",
 			.priority = { IntcPriorityLevel_0, IntcPriorityDegree_0 },
@@ -349,6 +349,7 @@ static uint8 intc2_conv_imraddr2imrno(uint32 imr_addr)
 
 static Std_ReturnType intc_hook_update_imr(CoreIdType coreId, uint32 regaddr, uint8* data, uint8 len)
 {
+	ExceptionControllerType *intc_control = virtual_cpu.target_state.device.intc.control;
 	uint8 imr_no;
 	uint8 byte;
 	uint8 bit;
@@ -431,6 +432,7 @@ static Std_ReturnType intc_hook_update_ic_lowerbit(CoreIdType coreId, uint32 reg
 
 static void intc_hook_update_ic_upperbit(CoreIdType coreId, uint32 regaddr, uint16 data)
 {
+	ExceptionControllerType *intc_control = virtual_cpu.target_state.device.intc.control;
 	uint32 ino_regaddr;
 	uint32 intno;
 	ExceptionRequestEntryType *req;
@@ -457,8 +459,7 @@ static void intc_hook_update_ic_upperbit(CoreIdType coreId, uint32 regaddr, uint
 			ListEntry_Foreach(&intc_control[coreId].user_queue.pending, req) {
 				ino_regaddr= IC_ADDRESS(req->data.intno);
 				if ((ino_regaddr == regaddr)) {
-					ListEntry_RemoveEntry(&intc_control[coreId].user_queue.pending, req);
-					ListEntry_Free(&intc_control[coreId].user_queue.pending, req);
+					intc_dequeue(&intc_control[coreId].user_queue.pending, req);
 					return;
 				}
 			}
@@ -467,8 +468,7 @@ static void intc_hook_update_ic_upperbit(CoreIdType coreId, uint32 regaddr, uint
 			ListEntry_Foreach(&intc_control[coreId].exception_queue[ExceptionId_UserIntr].pending, req) {
 				ino_regaddr= IC_ADDRESS(req->data.intno);
 				if ((ino_regaddr == regaddr) && req->data.status == ExceptionRequestStatus_RUNNABLE) {
-					ListEntry_RemoveEntry(&intc_control[coreId].exception_queue[ExceptionId_UserIntr].pending, req);
-					ListEntry_Free(&intc_control[coreId].exception_queue[ExceptionId_UserIntr].pending, req);
+					intc_dequeue(&intc_control[coreId].exception_queue[ExceptionId_UserIntr].pending, req);
 					return;
 				}
 			}
@@ -480,8 +480,7 @@ static void intc_hook_update_ic_upperbit(CoreIdType coreId, uint32 regaddr, uint
 				//printf("intc_hook_update_ic_upperbit:user:found intno=%d\n", req->data.intno);
 				ino_regaddr= IC_ADDRESS(req->data.intno);
 				if ((ino_regaddr == regaddr)) {
-					ListEntry_RemoveEntry(&intc_control[coreId].user_queue.pending, req);
-					ListEntry_Free(&intc_control[coreId].user_queue.pending, req);
+					intc_dequeue(&intc_control[coreId].user_queue.pending, req);
 					//printf("intc_hook_update_ic_upperbit:user:deleted intno=%d\n", req->data.intno);
 					break;
 				}
@@ -494,8 +493,7 @@ static void intc_hook_update_ic_upperbit(CoreIdType coreId, uint32 regaddr, uint
 				ino_regaddr= IC_ADDRESS(req->data.intno);
 				//printf("intc_hook_update_ic_upperbit:exception:found intno=%d status=%d\n", req->data.intno, req->data.status);
 				if ((ino_regaddr == regaddr) && req->data.status == ExceptionRequestStatus_RUNNABLE) {
-					ListEntry_RemoveEntry(&intc_control[coreId].exception_queue[level].pending, req);
-					ListEntry_Free(&intc_control[coreId].exception_queue[level].pending, req);
+					intc_dequeue(&intc_control[coreId].exception_queue[level].pending, req);
 					//printf("intc_hook_update_ic_upperbit:exception:deleted intno=%d\n", req->data.intno);
 					return;
 				}
@@ -507,6 +505,7 @@ static void intc_hook_update_ic_upperbit(CoreIdType coreId, uint32 regaddr, uint
 
 static Std_ReturnType intc_hook_update_ic_reg8(CoreIdType coreId, uint32 regaddr, uint8 data)
 {
+	ExceptionControllerType *intc_control = virtual_cpu.target_state.device.intc.control;
 	uint16 tmp_data;
 	uint32 tmp_regaddr;
 	TargetCoreType *cpu = intc_control[coreId].cpu;
@@ -532,6 +531,7 @@ static Std_ReturnType intc_hook_update_ic_reg8(CoreIdType coreId, uint32 regaddr
 
 static Std_ReturnType intc_hook_update_ic_reg16(CoreIdType coreId, uint32 regaddr, uint16* data)
 {
+	ExceptionControllerType *intc_control = virtual_cpu.target_state.device.intc.control;
 	TargetCoreType *cpu = intc_control[coreId].cpu;
 
 	/* UM check */
@@ -619,6 +619,7 @@ Std_ReturnType intc_hook_update_reg32(CoreIdType coreId, uint32 regaddr, uint32*
 
 static HandlerAddressRefMethodType intc_get_addr_refmethod(CoreIdType coreId, uint32 exno, uint32 intno)
 {
+	ExceptionControllerType *intc_control = virtual_cpu.target_state.device.intc.control;
 	TargetCoreType *cpu = intc_control[coreId].cpu;
 	bool is_ebase = CPU_ISSET_EBV(&cpu->reg);
 	bool is_rint;
@@ -654,6 +655,7 @@ static HandlerAddressRefMethodType intc_get_addr_refmethod(CoreIdType coreId, ui
 
 static uint32 intc_get_handler_addr_rbase(CoreIdType coreId, uint32 exno, uint32 intno, bool is_rint)
 {
+	ExceptionControllerType *intc_control = virtual_cpu.target_state.device.intc.control;
 	TargetCoreType *cpu = intc_control[coreId].cpu;
 	uint32 base_addr = CPU_RBASE_ADDR(cpu)	+ exception_config[exno].handler.addr;
 	//printf("%s():exno=%u intno=%u base_addr=0x%x\n", __FUNCTION__,  exno, intno, base_addr);
@@ -671,6 +673,7 @@ static uint32 intc_get_handler_addr_rbase(CoreIdType coreId, uint32 exno, uint32
 }
 static uint32 intc_get_handler_addr_ebase(CoreIdType coreId, uint32 exno, uint32 intno, bool is_rint)
 {
+	ExceptionControllerType *intc_control = virtual_cpu.target_state.device.intc.control;
 	TargetCoreType *cpu = intc_control[coreId].cpu;
 	uint32 base_addr = CPU_EBASE_ADDR(cpu)	+ exception_config[exno].handler.addr;
 	//printf("%s():exno=%u intno=%u base_addr=0x%x\n", __FUNCTION__,  exno, intno, base_addr);
@@ -693,6 +696,7 @@ static uint32 intc_get_handler_addr_ebase(CoreIdType coreId, uint32 exno, uint32
 }
 static uint32 intc_get_handler_addr_intbp(CoreIdType coreId, uint32 exno, uint32 intno)
 {
+	ExceptionControllerType *intc_control = virtual_cpu.target_state.device.intc.control;
 	Std_ReturnType err;
 	TargetCoreType *cpu = intc_control[coreId].cpu;
 	uint32 base_addr = CPU_INTBP_ADDR(cpu) + (intno * 4U);
@@ -757,6 +761,7 @@ static  uint32 intc_get_exception_handler_addr(CoreIdType coreId, uint32 exno, u
 
 static uint32 intc_get_exception_code_mpu(CoreIdType coreId)
 {
+	ExceptionControllerType *intc_control = virtual_cpu.target_state.device.intc.control;
 
 	uint32 wdata32 = 0U;
 	TargetCoreType *cpu = intc_control[coreId].cpu;
@@ -827,6 +832,7 @@ static uint32 intc_get_exception_priority_degree(CoreIdType coreId, uint32 exno,
 
 static IntcPriorityDegreeType intc_get_current_user_intr_priority_degree(CoreIdType coreId)
 {
+	ExceptionControllerType *intc_control = virtual_cpu.target_state.device.intc.control;
 	TargetCoreType *cpu = intc_control[coreId].cpu;
 	uint32 *ispr = cpu_get_sysreg2(&cpu->reg.sys, SYS_GRP_2, SYS_REG_ISPR);
 
@@ -841,6 +847,7 @@ static IntcPriorityDegreeType intc_get_current_user_intr_priority_degree(CoreIdT
 
 static void intc_set_current_user_intr_priority_degree(CoreIdType coreId, uint32 intno, bool flag)
 {
+	ExceptionControllerType *intc_control = virtual_cpu.target_state.device.intc.control;
 	TargetCoreType *cpu = intc_control[coreId].cpu;
 	if (CPU_ISSET_INTCFG_ISPC(cpu)) {
 		return;
@@ -870,6 +877,7 @@ static void intc_set_current_user_intr_priority_degree(CoreIdType coreId, uint32
 
 static IntcPriorityDegreeType intc_get_mask_priority_degree(CoreIdType coreId)
 {
+	ExceptionControllerType *intc_control = virtual_cpu.target_state.device.intc.control;
 	TargetCoreType *cpu = intc_control[coreId].cpu;
 	uint32 *pmr = cpu_get_sysreg2(&cpu->reg.sys, SYS_GRP_2, SYS_REG_PMR);
 
@@ -884,6 +892,7 @@ static IntcPriorityDegreeType intc_get_mask_priority_degree(CoreIdType coreId)
 
 static void intc_set_user_intr_state_priority_degree_masked (CoreIdType coreId, bool flag)
 {
+	ExceptionControllerType *intc_control = virtual_cpu.target_state.device.intc.control;
 	TargetCoreType *cpu = intc_control[coreId].cpu;
 	uint32 *icsr = cpu_get_sysreg2(&cpu->reg.sys, SYS_GRP_2, SYS_REG_ICSR);
 

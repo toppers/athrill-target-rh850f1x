@@ -46,6 +46,84 @@
 
 #include "target_cpu.h"
 #include "cpu_common/cpu_ops.h"
+#include "cpu.h"
+#include "bus.h"
+#include "target_mpu_op.h"
+
+static inline int op_raise_pie(TargetCoreType *cpu)
+{
+	cpu->current_code_exception.is_code_exception = TRUE;
+	cpu->current_code_exception.exception_type = ExceptionId_PIE;
+	return 0;
+}
+
+typedef enum {
+	OP_ALIGN_NORMAL,
+	OP_ALIGN_STRICT,
+	OP_ALIGN_RMW
+} OpAlignmentType;
+
+/* Doublewords require word alignment. Atomic accesses always require alignment. */
+static inline bool op_alignment_fault(TargetCoreType *cpu, uint32 addr, uint32 size,
+		TargetMpuAccessType access, OpAlignmentType alignment)
+{
+	uint32 mask = size == 2U ? 1U : 3U;
+	if ((addr & mask) == 0U) {
+		return FALSE;
+	}
+	if (alignment == OP_ALIGN_NORMAL && (CPU_MCTL(cpu) & CPU_MCTL_MA)) {
+		return FALSE;
+	}
+	if (!target_mpu_has_permission(cpu, access, addr, size) ||
+			(alignment == OP_ALIGN_RMW && !target_mpu_has_permission(cpu, MPU_TARGET_ACCESS_WRITE, addr, size))) {
+		return TRUE;
+	}
+	cpu->current_code_exception.is_code_exception = TRUE;
+	cpu->current_code_exception.exception_type = ExceptionId_MAE;
+	return TRUE;
+}
+
+extern Std_ReturnType op_unaligned_access(TargetCoreType *cpu, uint32 addr, uint32 size, void *data, bool write);
+
+static inline Std_ReturnType op_load16(TargetCoreType *cpu, uint32 addr, uint16 *data)
+{
+	if (addr & 1U) {
+		return op_unaligned_access(cpu, addr, 2U, data, FALSE);
+	}
+	return bus_get_data16(cpu->core_id, addr, data);
+}
+
+static inline Std_ReturnType op_load32(TargetCoreType *cpu, uint32 addr, uint32 *data)
+{
+	if (addr & 3U) {
+		return op_unaligned_access(cpu, addr, 4U, data, FALSE);
+	}
+	return bus_get_data32(cpu->core_id, addr, data);
+}
+
+extern void op_invalidate_links(uint32 addr, uint32 size);
+
+/* Each caller supplies a constant width. Only successful writes can break links. */
+static inline Std_ReturnType op_store(TargetCoreType *cpu, uint32 addr, uint32 size, uint32 data)
+{
+	Std_ReturnType err;
+	if (size == 1U) {
+		err = bus_put_data8(cpu->core_id, addr, data);
+	}
+	else if (addr & (size - 1U)) {
+		err = op_unaligned_access(cpu, addr, size, &data, TRUE);
+	}
+	else if (size == 2U) {
+		err = bus_put_data16(cpu->core_id, addr, data);
+	}
+	else {
+		err = bus_put_data32(cpu->core_id, addr, data);
+	}
+	if (virtual_cpu.target_state.link_count != 0 && err == STD_E_OK) {
+		op_invalidate_links(addr, size);
+	}
+	return err;
+}
 
 /*
  * ロード命令
@@ -216,6 +294,10 @@ extern int op_exec_ldsr(TargetCoreType *cpu);
 extern int op_exec_stsr(TargetCoreType *cpu);
 extern int op_exec_nop(TargetCoreType *cpu);
 extern int op_exec_reti(TargetCoreType *cpu);
+extern int op_exec_callt_2(TargetCoreType *cpu);
+extern int op_exec_ctret_10(TargetCoreType *cpu);
+extern int op_exec_rie_1(TargetCoreType *cpu);
+extern int op_exec_snooze_10(TargetCoreType *cpu);
 extern int op_exec_halt(TargetCoreType *cpu);
 extern int op_exec_trap(TargetCoreType *cpu);
 extern int op_exec_fetrap_1(TargetCoreType *cpu);
@@ -223,6 +305,9 @@ extern int op_exec_switch(TargetCoreType *cpu);
 extern int op_exec_prepare(TargetCoreType *cpu);
 extern int op_exec_dispose(TargetCoreType *cpu);
 extern int op_exec_caxi(TargetCoreType *cpu);
+extern int op_exec_ldl_w_7(TargetCoreType *cpu);
+extern int op_exec_stc_w_7(TargetCoreType *cpu);
+extern int op_exec_cll_10(TargetCoreType *cpu);
 
 extern int op_exec_feret_10(TargetCoreType *cpu);
 extern int op_exec_eiret_10(TargetCoreType *cpu);

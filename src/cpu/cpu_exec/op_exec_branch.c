@@ -168,7 +168,7 @@ int op_exec_jmp(TargetCoreType *cpu)
 		return -1;
 	}
 	DBG_PRINT((DBG_EXEC_OP_BUF(), DBG_EXEC_OP_BUF_LEN(), "0x%x: JMP r%d(0x%x)\n", cpu->reg.pc, reg1, cpu->reg.r[reg1]));
-	cpu->reg.pc = cpu->reg.r[reg1];
+	cpu->reg.pc = cpu->reg.r[reg1] & ~1U;
 	return 0;
 }
 
@@ -250,8 +250,9 @@ int op_exec_jmp_6(TargetCoreType *cpu)
 		return -1;
 	}
 
-	DBG_PRINT((DBG_EXEC_OP_BUF(), DBG_EXEC_OP_BUF_LEN(), "0x%x: JMP disp32(%u) r%d(0x%x)\n", cpu->reg.pc, disp, reg1, cpu->reg.r[reg1] + disp));
-	cpu->reg.pc = (uint32)(cpu->reg.r[reg1] + disp);
+	uint32 target = (uint32)cpu->reg.r[reg1] + (uint32)disp;
+	DBG_PRINT((DBG_EXEC_OP_BUF(), DBG_EXEC_OP_BUF_LEN(), "0x%x: JMP disp32(%u) r%d(0x%x)\n", cpu->reg.pc, disp, reg1, target));
+	cpu->reg.pc = target & ~1U;
 
 	return 0;
 }

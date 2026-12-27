@@ -67,7 +67,6 @@ extern OpExecType op_exec_table[OP_EXEC_TABLE_NUM];
 #define op_exec_bsw_12 op_exec_bsw_12
 #define op_exec_bcond_3 op_exec_bcond_3
 #define op_exec_bcond_7 op_exec_bcond_7
-#define op_exec_callt_2 NULL /* not supported */
 #define op_exec_caxi_11 op_exec_caxi
 //#define op_exec_clr1_8 op_exec_clr1_8
 //#define op_exec_clr1_9 op_exec_clr1_9
@@ -75,7 +74,6 @@ extern OpExecType op_exec_table[OP_EXEC_TABLE_NUM];
 //#define op_exec_cmov_11 op_exec_cmov_11
 //#define op_exec_cmp_1 op_exec_cmp_1
 //#define op_exec_cmp_2 op_exec_cmp_2
-#define op_exec_ctret_10 NULL /* not supported */
 #define op_exec_dbtrap_1 NULL /* not supported */
 #define op_exec_di_10 op_exec_diei
 #define op_exec_dispose_13 op_exec_dispose
@@ -100,7 +98,6 @@ extern OpExecType op_exec_table[OP_EXEC_TABLE_NUM];
 #define op_exec_jmp_6 op_exec_jmp_6
 #define op_exec_jr_6 op_exec_jr_6
 #define op_exec_jr_5 op_exec_jr
-#define op_exec_ldl_w_7 op_exec_ldhw
 #define op_exec_ldsr_9 op_exec_ldsr
 #define op_exec_ld_b_7 op_exec_ldb
 #define op_exec_ld_b_14 op_exec_ld_b_14
@@ -138,8 +135,7 @@ extern OpExecType op_exec_table[OP_EXEC_TABLE_NUM];
 #define op_exec_prepare_13 op_exec_prepare
 #define op_exec_pushsp_11 op_exec_pushsp_11
 #define op_exec_reti_10 op_exec_reti
-#define op_exec_rie_1 NULL /* TODO */
-#define op_exec_rie_10 NULL /* TODO */
+#define op_exec_rie_10 op_exec_rie_1
 #define op_exec_rotl_7 op_exec_rotl_7
 //#define op_exec_sar_2 op_exec_sar_2
 //#define op_exec_sar_9 op_exec_sar_9
@@ -171,11 +167,9 @@ extern OpExecType op_exec_table[OP_EXEC_TABLE_NUM];
 #define op_exec_sld_h_4 op_exec_sldh
 #define op_exec_sld_hu_4 op_exec_sldhu
 #define op_exec_sld_w_4 op_exec_sldw
-#define op_exec_snooze_10 NULL /* not supported */
 #define op_exec_sst_b_4 op_exec_sstb
 #define op_exec_sst_h_4 op_exec_ssth
 #define op_exec_sst_w_4 op_exec_sstw
-#define op_exec_stc_w_7 op_exec_st_w_7
 #define op_exec_stsr_9 op_exec_stsr
 #define op_exec_st_b_7 op_exec_stb
 #define op_exec_st_b_14 op_exec_st_b_14
@@ -202,56 +196,6 @@ extern OpExecType op_exec_table[OP_EXEC_TABLE_NUM];
 #define op_exec_xori_6 op_exec_xori
 #define op_exec_zxb_1 op_exec_zxb
 #define op_exec_zxh_1 op_exec_zxh
-
-
-#define op_exec_addf_s_F	op_exec_addf_s_F
-#define op_exec_absf_s_F	op_exec_absf_s_F
-#define op_exec_ceilf_sl_F	NULL /* not supported */
-#define op_exec_ceilf_sul_F	NULL /* not supported */
-#define op_exec_ceilf_suw_F	NULL /* not supported */
-#define op_exec_ceilf_sw_F	NULL /* not supported */
-#define op_exec_cmovf_s_F	op_exec_cmovf_s_F
-#define op_exec_cmpf_s_F	op_exec_cmpf_s_F
-#define op_exec_cvtf_hs_F	NULL /* not supported */
-#define op_exec_cvtf_ls_F	op_exec_cvtf_ls_F
-#define op_exec_cvtf_sh_F	NULL /* not supported */
-#define op_exec_cvtf_sl_F	NULL /* not supported */
-#define op_exec_cvtf_sul_F	NULL /* not supported */
-#define op_exec_cvtf_suw_F	op_exec_cvtf_suw_F
-#define op_exec_cvtf_sw_F	op_exec_cvtf_sw_F
-#define op_exec_cvtf_uls_F	op_exec_cvtf_uls_F
-#define op_exec_cvtf_uws_F	op_exec_cvtf_uws_F
-#define op_exec_cvtf_ws_F	op_exec_cvtf_ws_F
-#define op_exec_divf_s_F	op_exec_divf_s_F
-#define op_exec_floorf_sl_F	NULL /* not supported */
-#define op_exec_floorf_sul_F	op_exec_floorf_sul_F
-#define op_exec_floorf_suw_F	NULL /* not supported */
-#define op_exec_floorf_sw_F	NULL /* not supported */
-#define op_exec_fmaf_s_F	op_exec_fmaf_s_F
-#define op_exec_fmsf_s_F	op_exec_fmsf_s_F
-#define op_exec_fnmaf_s_F	op_exec_fnmaf_s_F
-#define op_exec_fnmsf_s_F	op_exec_fnmsf_s_F
-#define op_exec_maxf_s_F	op_exec_maxf_s_F
-#define op_exec_minf_s_F	op_exec_minf_s_F
-#define op_exec_mulf_s_F	op_exec_mulf_s_F
-#define op_exec_negf_s_F	op_exec_negf_s_F
-#define op_exec_recipf_s_F	NULL /* not supported */
-#define op_exec_roundf_sl_F	NULL /* not supported */
-#define op_exec_roundf_sul_F	NULL /* not supported */
-#define op_exec_roundf_suw_F	NULL /* not supported */
-#define op_exec_roundf_sw_F	NULL /* not supported */
-#define op_exec_rsqrtf_s_F	NULL /* not supported */
-#define op_exec_sqrtf_s_F	NULL /* not supported */
-#define op_exec_subf_s_F	op_exec_subf_s_F
-#define op_exec_trfsr_F		op_exec_trfsr_F
-#define op_exec_trncf_sl_F	NULL /* not supported */
-#define op_exec_trncf_sul_F	op_exec_trncf_sul_F
-#define op_exec_trncf_suw_F	op_exec_trncf_suw_F
-#define op_exec_trncf_sw_F	op_exec_trncf_sw_F
-
-#define op_exec_mulf_d_F op_exec_mulf_d_F
-#define op_exec_cvtf_ds_F op_exec_cvtf_ds_F
-#define op_exec_cvtf_sd_F op_exec_cvtf_sd_F
 
 
 #endif /* _OP_EXEC_H_ */

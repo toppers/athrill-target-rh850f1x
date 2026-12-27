@@ -39,6 +39,7 @@
  *
  *  $Id$
  */
+#include "can_state.h"
 #include "can_interrupt.h"
 #include "device.h"
 #include "can_config.h"
@@ -102,6 +103,10 @@ void can_intr_run(void)
 	can_intr_global_run();
 
 	for (cid = 0; cid < CAN_CHANNEL_NUM; cid++) {
+		const CanModeChannelType *channel = &can_mode_global.channel[cid];
+		if (channel->errors & (channel->control >> 8U) & 0xffU) {
+			device_raise_int(can_channel_intno[cid].txrxfifo_rxdone_intno - 1U);
+		}
 		can_intr_txrxfifo_run(cid);
 		can_intr_tx_run(cid);
 	}
@@ -138,58 +143,11 @@ static void can_intr_txrxfifo_run(CanChannelIdType cid)
 	return;
 }
 
-static bool can_intr_tx_buffer_check(CanChannelIdType cid)
-{
-	uint32 bufno;
-
-	for (bufno = 0; bufno < CAN_TX_CHANNEL_BUFFER_NUM; bufno++) {
-		uint32 flag_id = CAN_TX_BUFFER_FLAG_ID(CAN_TX_BUFFER_ID(cid, bufno));
-		uint32 flag_idx = CAN_TX_BUFFER_FLAG_IDX(CAN_TX_BUFFER_ID(cid, bufno));
-		if ((can_tx_buffer_control.intr_enable[flag_id] & (1U << flag_idx)) == 0U) {
-			continue;
-		}
-		if ((can_tx_buffer_control.buf[cid][bufno].status.result & 0x2) == 0) {
-			continue;
-		}
-		return TRUE;
-	}
-	if ((can_tx_queue[cid].config.enable_intr == TRUE) && (can_tx_queue[cid].status.intr_req == TRUE)) {
-		return TRUE;
-	}
-	return FALSE;
-}
-
-static bool can_intr_tx_fifo_check(CanChannelIdType cid)
-{
-	uint32 k;
-	for (k = 0; k < CAN_TXRX_CHANNEL_FIFO_NUM; k++) {
-		if (can_txrx_fifo_control.buf[cid][k].config.enable_tx_intr == FALSE) {
-			continue;
-		}
-		if (can_txrx_fifo_control.buf[cid][k].status.tx_intr == FALSE) {
-			continue;
-		}
-		return TRUE;
-	}
-	return FALSE;
-}
-
 static void can_intr_tx_run(CanChannelIdType cid)
 {
-	if (can_intr_tx_buffer_check(cid) == TRUE) {
+	if (can_tx_interrupt_status(cid)) {
 		device_raise_int(can_channel_intno[cid].txdone_intno);
-		return;
 	}
-	if (can_intr_tx_fifo_check(cid) == TRUE) {
-		device_raise_int(can_channel_intno[cid].txdone_intno);
-		return;
-	}
-	//送信履歴バッファ
-	if ((can_tx_history[cid].config.enable_intr == TRUE) && (can_tx_history[cid].status.thl_intr == TRUE)) {
-		device_raise_int(can_channel_intno[cid].txdone_intno);
-		return;
-	}
-	return;
 }
 
 static bool can_intr_rxfifo_check(void)
@@ -212,6 +170,13 @@ static bool can_intr_global_dlcerr_check(void);
 static bool can_intr_global_msglost_check(void);
 static bool can_intr_glerror_check(void)
 {
+	if (can_mode_global.ctrl.enable_tx_history) {
+		for (CanChannelIdType cid = 0; cid < CAN_CHANNEL_NUM; cid++) {
+			if (can_tx_history[cid].status.thl_ovr) {
+				return TRUE;
+			}
+		}
+	}
 	if (can_intr_global_dlcerr_check() == TRUE) {
 		return TRUE;
 	}

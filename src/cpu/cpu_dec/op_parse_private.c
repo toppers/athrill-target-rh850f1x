@@ -1818,6 +1818,11 @@ static int op_parse_extend_code_0010_10(uint16 code[OP_DECODE_MAX], OperationCod
 static int op_parse_extend_code_0010_11(uint16 code[OP_DECODE_MAX], OperationCodeType *optype)
 {
 	uint32 value = ( (((uint32)code[1]) << 16U) | ((uint32)code[0]) );
+	if (value == 0xf160ffffU) {
+		optype->code_id = OpCodeId_CLL_10;
+		optype->format_id = OP_CODE_FORMAT_10;
+		return 0;
+	}
 	if (( value & ( (1U << 15U) | (1U << 14U) | (1U << 13U) | (1U << 12U) | (1U << 11U) ) ) == ( (0U << 15U) | (0U << 14U) | (0U << 13U) | (0U << 12U) | (0U << 11U) )) 
 	{
 		optype->code_id = OpCodeId_DI_10;

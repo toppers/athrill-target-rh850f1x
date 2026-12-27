@@ -129,12 +129,9 @@ extern Std_ReturnType can_txrxfifo_next_rxdata(CanChannelIdType cid, CanBufferId
 extern Std_ReturnType can_txrxfifo_peek_rxdata(CanChannelIdType cid, CanBufferIdxType txrxfifo_id, CanDataType *rxdata);
 
 extern Std_ReturnType can_txrxfifo_put_txdata(CanChannelIdType cid, CanBufferIdxType txrxfifo_id, CanDataType *txdata);
-extern Std_ReturnType can_txrxfifo_get_txdata(CanChannelIdType cid, CanBufferIdxType txrxfifo_id, CanDataType *txdata);
 extern Std_ReturnType can_txrxfifo_peek_txdata(CanChannelIdType cid, CanBufferIdxType txrxfifo_id, CanDataType *txdata);
 extern Std_ReturnType can_txrxfifo_clear(CanChannelIdType cid, CanBufferIdxType txrxfifo_id);
 extern Std_ReturnType can_txrxfifo_notify_txdone(CanChannelIdType cid, CanBufferIdxType txrxfifo_id);
 
-extern CanRxFifoControlType can_rx_fifo_control;
-extern CanTxRxFifoControlType can_txrx_fifo_control;
 
 #endif /* _CAN_FIFO_H_ */

@@ -106,7 +106,7 @@ int op_exec_set1_8(TargetCoreType *cpu)
 	org_bit = bit;
 
 	bit |= (1 << bit3);
-	err = bus_put_data8(cpu->core_id, addr, bit);
+	err = op_store(cpu, addr, 1U, bit);
 	if (err != STD_E_OK) {
 		return -1;
 	}
@@ -148,7 +148,7 @@ int op_exec_clr1_8(TargetCoreType *cpu)
 	org_bit = bit;
 
 	bit &= ~(1 << bit3);
-	err = bus_put_data8(cpu->core_id, addr, bit);
+	err = op_store(cpu, addr, 1U, bit);
 	if (err != STD_E_OK) {
 		return -1;
 	}
@@ -198,7 +198,7 @@ int op_exec_not1_8(TargetCoreType *cpu)
 		CPU_SET_Z(&cpu->reg);
 		bit |= (1 << bit3);
 	}
-	err = bus_put_data8(cpu->core_id, addr, bit);
+	err = op_store(cpu, addr, 1U, bit);
 	if (err != STD_E_OK) {
 		return -1;
 	}
@@ -248,7 +248,7 @@ int op_exec_set1_9(TargetCoreType *cpu)
 
 	bit3 = (cpu->reg.r[reg2] & 0x07);
 	bit |= (1 << bit3);
-	err = bus_put_data8(cpu->core_id, addr, bit);
+	err = op_store(cpu, addr, 1U, bit);
 	if (err != STD_E_OK) {
 		return -1;
 	}
@@ -300,7 +300,7 @@ int op_exec_clr1_9(TargetCoreType *cpu)
 
 	bit3 = (cpu->reg.r[reg2] & 0x07);
 	bit &= ~(1 << bit3);
-	err = bus_put_data8(cpu->core_id, addr, bit);
+	err = op_store(cpu, addr, 1U, bit);
 	if (err != STD_E_OK) {
 		return -1;
 	}
@@ -400,7 +400,7 @@ int op_exec_not1_9(TargetCoreType *cpu)
 		CPU_SET_Z(&cpu->reg);
 		bit |= (1 << bit3);
 	}
-	err = bus_put_data8(cpu->core_id, addr, bit);
+	err = op_store(cpu, addr, 1U, bit);
 	if (err != STD_E_OK) {
 		return -1;
 	}
@@ -529,12 +529,11 @@ static int op_exec_schlr_9(TargetCoreType *cpu, uint32 search_bitval, bool searc
 				count + 1));
 	}
 
-	//CY 最後にビット（search_bitval）が見つかったとき 1，そうでないとき 0
 	if (count == 31) {
 		CPU_SET_CY(&cpu->reg);
 	}
 	else {
-		CPU_SET_CY(&cpu->reg);
+		CPU_CLR_CY(&cpu->reg);
 	}
 
 	CPU_CLR_OV(&cpu->reg);

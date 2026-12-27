@@ -273,4 +273,5 @@ const TargetMpuExceptionErrorMemoryErrorInfoType memory_error_info[OpCodeId_Num]
 		TARGET_MPU_MEI_NONE,			/* 226: XORI_6 */
 		TARGET_MPU_MEI_NONE,			/* 227: ZXB_1 */
 		TARGET_MPU_MEI_NONE,			/* 228: ZXH_1 */
+		TARGET_MPU_MEI_NONE,			/* 229: CLL_10 */
 };

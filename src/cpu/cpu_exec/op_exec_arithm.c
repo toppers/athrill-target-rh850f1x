@@ -358,39 +358,43 @@ int op_exec_mulh_1(TargetCoreType *cpu)
 	return 0;
 }
 
+static inline void op_div_signed(CpuRegisterType *cpu, sint32 divisor, uint32 reg2, sint32 *remainder)
+{
+	sint32 dividend = cpu->r[reg2];
+	sint32 quotient = dividend;
+
+	if (divisor == 0) {
+		CPU_SET_OV(cpu);
+	}
+	else if (dividend == CPU_REG_MINUS_MAX && divisor == -1) {
+		CPU_SET_OV(cpu);
+		if (remainder != NULL) {
+			*remainder = 0;
+		}
+	}
+	else {
+		CPU_CLR_OV(cpu);
+		quotient = dividend / divisor;
+		cpu->r[reg2] = quotient;
+		if (remainder != NULL) {
+			*remainder = dividend % divisor;
+		}
+	}
+	op_chk_and_set_zero(cpu, quotient);
+	op_chk_and_set_sign(cpu, quotient);
+}
+
 int op_exec_divh_1(TargetCoreType *cpu)
 {
 	uint32 reg1 = cpu->decoded_code->type1.reg1;
 	uint32 reg2 = cpu->decoded_code->type1.reg2;
+
+	if (reg1 >= CPU_GREG_NUM || reg2 >= CPU_GREG_NUM) {
+		return -1;
+	}
 	sint32 reg1_data = cpu->reg.r[reg1];
 	sint32 reg2_data = cpu->reg.r[reg2];
-
-	if (reg1 >= CPU_GREG_NUM) {
-		return -1;
-	}
-	if (reg2 >= CPU_GREG_NUM) {
-		return -1;
-	}
-
-	/*
-	 * GR [reg2] ← GR [reg2] ÷ GR [reg1]
-	 */
-	if (reg1_data == 0U) {
-		CPU_SET_OV(&cpu->reg);
-	}
-	else {
-		CPU_CLR_OV(&cpu->reg);
-		cpu->reg.r[reg2] = ( (sint32)reg2_data / ((sint32)((sint16)reg1_data)) );
-	}
-
-	/*
-	 * Z 演算結果が0のとき1，そうでないとき0
-	 */
-	op_chk_and_set_zero(&cpu->reg, (sint32)cpu->reg.r[reg2]);
-	/*
-	 * S 演算結果が負のとき1，そうでないとき0
-	 */
-	op_chk_and_set_sign(&cpu->reg, (sint32)cpu->reg.r[reg2]);
+	op_div_signed(&cpu->reg, (sint16)reg1_data, reg2, NULL);
 
 	DBG_PRINT((DBG_EXEC_OP_BUF(), DBG_EXEC_OP_BUF_LEN(), "0x%x: DIVH r%d(%d) r%d(%d):r%d(0x%x))\n",
 			cpu->reg.pc,
@@ -612,100 +616,6 @@ int op_exec_mulhi(TargetCoreType *cpu)
 /*
  * Format9
  */
-static int setf_chk_cond(TargetCoreType *cpu, uint16 cond)
-{
-	int ret = FALSE;
-	uint16 flg_s = CPU_ISSET_S(&cpu->reg);
-	uint16 flg_ov = CPU_ISSET_OV(&cpu->reg);
-	uint16 flg_z = CPU_ISSET_Z(&cpu->reg);
-	uint16 flg_cy = CPU_ISSET_CY(&cpu->reg);
-	uint16 flg_sat = CPU_ISSET_SAT(&cpu->reg);
-
-	switch (cond) {
-	case 0b0000: //V
-		if (flg_ov == TRUE) {
-			ret = TRUE;
-		}
-		break;
-	case 0b0001: //C/L
-		if (flg_cy == TRUE) {
-			ret = TRUE;
-		}
-		break;
-	case 0b0010: //Z
-		if (flg_z == TRUE) {
-			ret = TRUE;
-		}
-		break;
-	case 0b0011: //NH
-		if ((flg_cy | flg_z) == TRUE) {
-			ret = TRUE;
-		}
-		break;
-	case 0b0100: //S/N
-		if ((flg_s) == TRUE) {
-			ret = TRUE;
-		}
-		break;
-	case 0b0101: //T
-		ret = TRUE;
-		break;
-	case 0b0110: //LT
-		if ((flg_s ^ flg_ov) == TRUE) {
-			ret = TRUE;
-		}
-		break;
-	case 0b0111: //LE
-		if (((flg_s ^ flg_ov) | flg_z) == TRUE) {
-			ret = TRUE;
-		}
-		break;
-	case 0b1000: //NV
-		if (flg_ov == FALSE) {
-			ret = TRUE;
-		}
-		break;
-	case 0b1001: //NC/NL
-		if (flg_cy == FALSE) {
-			ret = TRUE;
-		}
-		break;
-	case 0b1010: //NZ
-		if (flg_z == FALSE) {
-			ret = TRUE;
-		}
-		break;
-	case 0b1011: //H
-		if ((flg_cy | flg_z) == FALSE) {
-			ret = TRUE;
-		}
-		break;
-	case 0b1100: //NS/P
-		if ((flg_s) == FALSE) {
-			ret = TRUE;
-		}
-		break;
-	case 0b1101: //SA
-		if ((flg_sat) == FALSE) {
-			ret = TRUE;
-		}
-		break;
-	case 0b1110: //GE
-		if ((flg_s ^ flg_ov) == FALSE) {
-			ret = TRUE;
-		}
-		break;
-	case 0b1111: //GT
-		if (((flg_s ^ flg_ov) | flg_z) == FALSE) {
-			ret = TRUE;
-		}
-		break;
-	default:
-		break;
-	}
-
-	return ret;
-}
 int op_exec_setf(TargetCoreType *cpu)
 {
 	uint32 reg2 = cpu->decoded_code->type9.reg2;
@@ -716,7 +626,7 @@ int op_exec_setf(TargetCoreType *cpu)
 		return -1;
 	}
 
-	if (setf_chk_cond(cpu, cond) == TRUE) {
+	if (op_exec_cond(cpu, cond) == TRUE) {
 		result = 1;
 	}
 	else {
@@ -756,14 +666,29 @@ int op_exec_sasf_9(TargetCoreType *cpu)
 /*
  * Format 11
  */
+static inline void op_div_unsigned(CpuRegisterType *cpu, uint32 divisor, uint32 reg2, uint32 reg3)
+{
+	uint32 dividend = cpu->r[reg2];
+	uint32 quotient = dividend;
+
+	if (divisor == 0) {
+		CPU_SET_OV(cpu);
+	}
+	else {
+		CPU_CLR_OV(cpu);
+		quotient = dividend / divisor;
+		cpu->r[reg2] = quotient;
+		cpu->r[reg3] = dividend % divisor;
+	}
+	op_chk_and_set_zero(cpu, quotient);
+	op_chk_and_set_sign(cpu, quotient);
+}
+
 int op_exec_divu(TargetCoreType *cpu)
 {
 	uint32 reg1 = cpu->decoded_code->type11.reg1;
 	uint32 reg2 = cpu->decoded_code->type11.reg2;
 	uint32 reg3 = cpu->decoded_code->type11.reg3;
-	uint32 reg1_data = cpu->reg.r[reg1];
-	uint32 reg2_data = cpu->reg.r[reg2];
-	uint32 reg3_data = cpu->reg.r[reg3];
 
 	if (reg1 >= CPU_GREG_NUM) {
 		return -1;
@@ -775,29 +700,10 @@ int op_exec_divu(TargetCoreType *cpu)
 		return -1;
 	}
 
-	/*
-	 * GR [reg2] ← GR [reg2] ÷ GR [reg1]
-	 */
-	if (reg1_data == 0U) {
-		CPU_SET_OV(&cpu->reg);
-	}
-	else {
-		CPU_CLR_OV(&cpu->reg);
-		cpu->reg.r[reg2] = reg2_data / reg1_data;
-		/*
-		 * GR [reg3] ← GR [reg2] % GR [reg1]
-		 */
-		cpu->reg.r[reg3] = reg2_data % reg1_data;
-	}
-
-	/*
-	 * Z 演算結果が0のとき1，そうでないとき0
-	 */
-	op_chk_and_set_zero(&cpu->reg, (sint32)cpu->reg.r[reg2]);
-	/*
-	 * S 演算結果が負のとき1，そうでないとき0
-	 */
-	op_chk_and_set_sign(&cpu->reg, (sint32)cpu->reg.r[reg2]);
+	uint32 reg1_data = cpu->reg.r[reg1];
+	uint32 reg2_data = cpu->reg.r[reg2];
+	uint32 reg3_data = cpu->reg.r[reg3];
+	op_div_unsigned(&cpu->reg, reg1_data, reg2, reg3);
 
 	DBG_PRINT((DBG_EXEC_OP_BUF(), DBG_EXEC_OP_BUF_LEN(), "0x%x: DIVU r%d(%d) r%d(%d) r%d(%d):r%d(0x%x), r%d(0x%x)\n",
 			cpu->reg.pc,
@@ -815,9 +721,6 @@ int op_exec_divhu(TargetCoreType *cpu)
 	uint32 reg1 = cpu->decoded_code->type11.reg1;
 	uint32 reg2 = cpu->decoded_code->type11.reg2;
 	uint32 reg3 = cpu->decoded_code->type11.reg3;
-	uint32 reg1_data = cpu->reg.r[reg1];
-	uint32 reg2_data = cpu->reg.r[reg2];
-	uint32 reg3_data = cpu->reg.r[reg3];
 
 	if (reg1 >= CPU_GREG_NUM) {
 		return -1;
@@ -829,29 +732,10 @@ int op_exec_divhu(TargetCoreType *cpu)
 		return -1;
 	}
 
-	/*
-	 * GR [reg2] ← GR [reg2] ÷ GR [reg1]
-	 */
-	if (reg1_data == 0U) {
-		CPU_SET_OV(&cpu->reg);
-	}
-	else {
-		CPU_CLR_OV(&cpu->reg);
-		cpu->reg.r[reg2] = ( (uint32)reg2_data / ((uint32)((uint16)reg1_data)) );
-		/*
-		 * GR [reg3] ← GR [reg2] % GR [reg1]
-		 */
-		cpu->reg.r[reg3] = ( (uint32)reg2_data % ((uint32)((uint16)reg1_data)) );
-	}
-
-	/*
-	 * Z 演算結果が0のとき1，そうでないとき0
-	 */
-	op_chk_and_set_zero(&cpu->reg, (sint32)cpu->reg.r[reg2]);
-	/*
-	 * S 演算結果が負のとき1，そうでないとき0
-	 */
-	op_chk_and_set_sign(&cpu->reg, (sint32)cpu->reg.r[reg2]);
+	uint32 reg1_data = cpu->reg.r[reg1];
+	uint32 reg2_data = cpu->reg.r[reg2];
+	uint32 reg3_data = cpu->reg.r[reg3];
+	op_div_unsigned(&cpu->reg, (uint16)reg1_data, reg2, reg3);
 
 	DBG_PRINT((DBG_EXEC_OP_BUF(), DBG_EXEC_OP_BUF_LEN(), "0x%x: DIVHU r%d(%d) r%d(%d) r%d(%d):r%d(0x%x), r%d(0x%x)\n",
 			cpu->reg.pc,
@@ -869,9 +753,6 @@ int op_exec_divqu_11(TargetCoreType *cpu)
 	uint32 reg1 = cpu->decoded_code->type11.reg1;
 	uint32 reg2 = cpu->decoded_code->type11.reg2;
 	uint32 reg3 = cpu->decoded_code->type11.reg3;
-	uint32 reg1_data = cpu->reg.r[reg1];
-	uint32 reg2_data = cpu->reg.r[reg2];
-	uint32 reg3_data = cpu->reg.r[reg3];
 
 	if (reg1 >= CPU_GREG_NUM) {
 		return -1;
@@ -883,29 +764,10 @@ int op_exec_divqu_11(TargetCoreType *cpu)
 		return -1;
 	}
 
-	/*
-	 * GR [reg2] ← GR [reg2] ÷ GR [reg1]
-	 */
-	if (reg1_data == 0U) {
-		CPU_SET_OV(&cpu->reg);
-	}
-	else {
-		CPU_CLR_OV(&cpu->reg);
-		cpu->reg.r[reg2] = ( (uint32)reg2_data / ((uint32)(reg1_data)) );
-		/*
-		 * GR [reg3] ← GR [reg2] % GR [reg1]
-		 */
-		cpu->reg.r[reg3] = ( (uint32)reg2_data % ((uint32)(reg1_data)) );
-	}
-
-	/*
-	 * Z 演算結果が0のとき1，そうでないとき0
-	 */
-	op_chk_and_set_zero(&cpu->reg, (sint32)cpu->reg.r[reg2]);
-	/*
-	 * S 演算結果が負のとき1，そうでないとき0
-	 */
-	op_chk_and_set_sign(&cpu->reg, (sint32)cpu->reg.r[reg2]);
+	uint32 reg1_data = cpu->reg.r[reg1];
+	uint32 reg2_data = cpu->reg.r[reg2];
+	uint32 reg3_data = cpu->reg.r[reg3];
+	op_div_unsigned(&cpu->reg, reg1_data, reg2, reg3);
 
 	DBG_PRINT((DBG_EXEC_OP_BUF(), DBG_EXEC_OP_BUF_LEN(), "0x%x: DIVQU r%d(%d) r%d(%d) r%d(%d):r%d(0x%x), r%d(0x%x)\n",
 			cpu->reg.pc,
@@ -924,9 +786,6 @@ int op_exec_divh_11(TargetCoreType *cpu)
 	uint32 reg1 = cpu->decoded_code->type11.reg1;
 	uint32 reg2 = cpu->decoded_code->type11.reg2;
 	uint32 reg3 = cpu->decoded_code->type11.reg3;
-	sint32 reg1_data = cpu->reg.r[reg1];
-	sint32 reg2_data = cpu->reg.r[reg2];
-	sint32 reg3_data = cpu->reg.r[reg3];
 
 	if (reg1 >= CPU_GREG_NUM) {
 		return -1;
@@ -938,29 +797,10 @@ int op_exec_divh_11(TargetCoreType *cpu)
 		return -1;
 	}
 
-	/*
-	 * GR [reg2] ← GR [reg2] ÷ GR [reg1]
-	 */
-	if (reg1_data == 0U) {
-		CPU_SET_OV(&cpu->reg);
-	}
-	else {
-		CPU_CLR_OV(&cpu->reg);
-		cpu->reg.r[reg2] = ( (sint32)reg2_data / ((sint32)((sint16)reg1_data)) );
-		/*
-		 * GR [reg3] ← GR [reg2] % GR [reg1]
-		 */
-		cpu->reg.r[reg3] = ( (sint32)reg2_data % ((sint32)((sint16)reg1_data)) );
-	}
-
-	/*
-	 * Z 演算結果が0のとき1，そうでないとき0
-	 */
-	op_chk_and_set_zero(&cpu->reg, (sint32)cpu->reg.r[reg2]);
-	/*
-	 * S 演算結果が負のとき1，そうでないとき0
-	 */
-	op_chk_and_set_sign(&cpu->reg, (sint32)cpu->reg.r[reg2]);
+	sint32 reg1_data = cpu->reg.r[reg1];
+	sint32 reg2_data = cpu->reg.r[reg2];
+	sint32 reg3_data = cpu->reg.r[reg3];
+	op_div_signed(&cpu->reg, (sint16)reg1_data, reg2, &cpu->reg.r[reg3]);
 
 	DBG_PRINT((DBG_EXEC_OP_BUF(), DBG_EXEC_OP_BUF_LEN(), "0x%x: DIVH r%d(%d) r%d(%d) r%d(%d):r%d(0x%x), r%d(0x%x)\n",
 			cpu->reg.pc,
@@ -978,17 +818,6 @@ static int op_exec_div_common(TargetCoreType *cpu, bool isq)
 	uint32 reg1 = cpu->decoded_code->type11.reg1;
 	uint32 reg2 = cpu->decoded_code->type11.reg2;
 	uint32 reg3 = cpu->decoded_code->type11.reg3;
-	sint32 reg1_data = cpu->reg.r[reg1];
-	sint32 reg2_data = cpu->reg.r[reg2];
-	sint32 reg3_data = cpu->reg.r[reg3];
-	char *opname;
-
-	if (isq == TRUE) {
-		opname = "DIVQ";
-	}
-	else {
-		opname = "DIV";
-	}
 
 	if (reg1 >= CPU_GREG_NUM) {
 		return -1;
@@ -1000,37 +829,18 @@ static int op_exec_div_common(TargetCoreType *cpu, bool isq)
 		return -1;
 	}
 
-	/*
-	 * GR [reg2] ← GR [reg2] ÷ GR [reg1]
-	 */
-	if (reg1_data == 0U) {
-		CPU_SET_OV(&cpu->reg);
+	sint32 reg1_data = cpu->reg.r[reg1];
+	sint32 reg2_data = cpu->reg.r[reg2];
+	sint32 reg3_data = cpu->reg.r[reg3];
+	char *opname;
+
+	if (isq == TRUE) {
+		opname = "DIVQ";
 	}
 	else {
-		/*
-		 * オーバフローは負の最大値（ 80000000H）を−1で割ったとき
-		 */
-		if ((reg1_data == -1) && (reg2_data == 0x80000000)) {
-			CPU_SET_OV(&cpu->reg);
-		}
-		else {
-			CPU_CLR_OV(&cpu->reg);
-		}
-		cpu->reg.r[reg2] = reg2_data / reg1_data;
-		/*
-		 * GR [reg3] ← GR [reg2] % GR [reg1]
-		 */
-		cpu->reg.r[reg3] = reg2_data % reg1_data;
+		opname = "DIV";
 	}
-
-	/*
-	 * Z 演算結果が0のとき1，そうでないとき0
-	 */
-	op_chk_and_set_zero(&cpu->reg, (sint32)cpu->reg.r[reg2]);
-	/*
-	 * S 演算結果が負のとき1，そうでないとき0
-	 */
-	op_chk_and_set_sign(&cpu->reg, (sint32)cpu->reg.r[reg2]);
+	op_div_signed(&cpu->reg, reg1_data, reg2, &cpu->reg.r[reg3]);
 
 	DBG_PRINT((DBG_EXEC_OP_BUF(), DBG_EXEC_OP_BUF_LEN(), "0x%x: %s r%d(%d) r%d(%d) r%d(%d):r%d(0x%x), r%d(0x%x)\n",
 			cpu->reg.pc,
@@ -1164,7 +974,7 @@ int op_exec_cmov_11(TargetCoreType *cpu)
 	 * then GR [reg3] ← GR [reg1]
 	 * else GR [reg3] ← GR [reg2]
 	 */
-	if (setf_chk_cond(cpu, cond) == TRUE) {
+	if (op_exec_cond(cpu, cond) == TRUE) {
 		cpu->reg.r[reg3] = cpu->reg.r[reg1];
 	}
 	else {
@@ -1289,7 +1099,7 @@ int op_exec_cmov_12(TargetCoreType *cpu)
 	 * then GR [reg3] ← sign-extended (imm5)
 	 * else GR [reg3] ← GR [reg2]
 	 */
-	if (setf_chk_cond(cpu, cond) == TRUE) {
+	if (op_exec_cond(cpu, cond) == TRUE) {
 		cpu->reg.r[reg3] = imm_data;
 	}
 	else {
@@ -1414,114 +1224,46 @@ int op_exec_sbf_11(TargetCoreType *cpu)
 	return 0;
 }
 
-int op_exec_mac_11(TargetCoreType *cpu)
+static inline int op_exec_mac_common(TargetCoreType *cpu, bool is_unsigned)
 {
 	uint32 reg1 = cpu->decoded_code->type11.reg1;
 	uint32 reg2 = cpu->decoded_code->type11.reg2;
-	uint32 reg3 = cpu->decoded_code->type11.reg3;
-	uint32 reg4 = ((cpu->decoded_code->type11.rfu << 1U) | cpu->decoded_code->type11.sub2) << 1U;
-	uint32 reg3plus1 = reg3 + 1;
-	uint32 reg4plus1 = reg4 + 1;
-	sint64 reg1_data = cpu->reg.r[reg1];
-	sint64 reg2_data = cpu->reg.r[reg2];
-	sint64 reg3plus1_data = cpu->reg.r[reg3plus1];
-	sint64 reg3_data  = cpu->reg.r[reg3];
-	sint64 result1;
-	sint64 result2;
-	sint64 result;
-	sint32 *result_data;
+	uint32 reg4 = cpu->decoded_code->type11.reg3;
+	uint32 reg3 = ((cpu->decoded_code->type11.rfu << 1U) | cpu->decoded_code->type11.sub2) << 1U;
 
-	if (reg1 >= CPU_GREG_NUM) {
+	if (reg1 >= CPU_GREG_NUM || reg2 >= CPU_GREG_NUM ||
+			reg4 >= CPU_GREG_NUM || reg3 >= CPU_GREG_NUM) {
 		return -1;
 	}
-	if (reg2 >= CPU_GREG_NUM) {
+	if ((reg4 % 2) != 0 || (reg3 % 2) != 0) {
 		return -1;
 	}
-	if (reg3 >= CPU_GREG_NUM) {
-		return -1;
-	}
-	if (reg4 >= CPU_GREG_NUM) {
-		return -1;
-	}
-	if ((reg3 % 2) != 0) {
-		return -1;
-	}
-	if ((reg4 % 2) != 0) {
-		return -1;
-	}
-	result1 = reg2_data * reg1_data;
-	result2 = (reg3plus1_data << 32U) | reg3_data;
 
-	result = result1 + result2;
-	result_data = (sint32*)&result;
+	uint64 left = is_unsigned ? (uint32)cpu->reg.r[reg1] : (sint64)cpu->reg.r[reg1];
+	uint64 right = is_unsigned ? (uint32)cpu->reg.r[reg2] : (sint64)cpu->reg.r[reg2];
+	uint64 accumulator = ((uint64)(uint32)cpu->reg.r[reg4 + 1] << 32U) | (uint32)cpu->reg.r[reg4];
+	uint64 result = accumulator + left * right;
 
-	DBG_PRINT((DBG_EXEC_OP_BUF(), DBG_EXEC_OP_BUF_LEN(), "0x%x: MAC r%d(%d),r%d(%d),r%d(%d),r%d(%d):%d, %d\n",
-			cpu->reg.pc,
+	DBG_PRINT((DBG_EXEC_OP_BUF(), DBG_EXEC_OP_BUF_LEN(), "0x%x: %s r%d(0x%x),r%d(0x%x),r%d(0x%x),r%d(0x%x):0x%x, 0x%x\n",
+			cpu->reg.pc, is_unsigned ? "MACU" : "MAC",
 			reg1, cpu->reg.r[reg1],
 			reg2, cpu->reg.r[reg2],
-			reg3, cpu->reg.r[reg3],
 			reg4, cpu->reg.r[reg4],
-			result_data[0], result_data[1]));
+			reg3, cpu->reg.r[reg3],
+			(uint32)result, (uint32)(result >> 32U)));
 
-	cpu->reg.r[reg4] = result_data[0];
-	cpu->reg.r[reg4plus1] = result_data[1];
-
+	cpu->reg.r[reg3] = (uint32)result;
+	cpu->reg.r[reg3 + 1] = (uint32)(result >> 32U);
 	cpu->reg.pc += 4;
 	return 0;
 }
 
+int op_exec_mac_11(TargetCoreType *cpu)
+{
+	return op_exec_mac_common(cpu, FALSE);
+}
+
 int op_exec_macu_11(TargetCoreType *cpu)
 {
-	uint32 reg1 = cpu->decoded_code->type11.reg1;
-	uint32 reg2 = cpu->decoded_code->type11.reg2;
-	uint32 reg3 = cpu->decoded_code->type11.reg3;
-	uint32 reg4 = ((cpu->decoded_code->type11.rfu << 1U) | cpu->decoded_code->type11.sub2) << 1U;
-	uint32 reg3plus1 = reg3 + 1;
-	uint32 reg4plus1 = reg4 + 1;
-	uint64 reg1_data = (uint32)cpu->reg.r[reg1];
-	uint64 reg2_data = (uint32)cpu->reg.r[reg2];
-	uint64 reg3plus1_data = (uint32)cpu->reg.r[reg3plus1];
-	uint64 reg3_data  = (uint32)cpu->reg.r[reg3];
-	uint64 result1;
-	uint64 result2;
-	uint64 result;
-	uint32 *result_data;
-
-	if (reg1 >= CPU_GREG_NUM) {
-		return -1;
-	}
-	if (reg2 >= CPU_GREG_NUM) {
-		return -1;
-	}
-	if (reg3 >= CPU_GREG_NUM) {
-		return -1;
-	}
-	if (reg4 >= CPU_GREG_NUM) {
-		return -1;
-	}
-	if ((reg3 % 2) != 0) {
-		return -1;
-	}
-	if ((reg4 % 2) != 0) {
-		return -1;
-	}
-	result1 = reg2_data * reg1_data;
-	result2 = (reg3plus1_data << 32U) | reg3_data;
-
-	result = result1 + result2;
-	result_data = (uint32*)&result;
-
-	DBG_PRINT((DBG_EXEC_OP_BUF(), DBG_EXEC_OP_BUF_LEN(), "0x%x: MACU r%d(%u),r%d(%u),r%d(%u),r%d(%u):%u, %u\n",
-			cpu->reg.pc,
-			reg1, cpu->reg.r[reg1],
-			reg2, cpu->reg.r[reg2],
-			reg3, cpu->reg.r[reg3],
-			reg4, cpu->reg.r[reg4],
-			result_data[0], result_data[1]));
-
-	cpu->reg.r[reg4] = result_data[0];
-	cpu->reg.r[reg4plus1] = result_data[1];
-
-	cpu->reg.pc += 4;
-	return 0;
+	return op_exec_mac_common(cpu, TRUE);
 }

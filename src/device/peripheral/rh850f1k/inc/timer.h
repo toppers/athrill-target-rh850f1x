@@ -44,8 +44,6 @@
 
 #include "device.h"
 
-#define TAUJ_UNIT_NUM	2
-#define TAUJ_CH_NUM		2
 
 #define TAUFJ0I0_INTNO		(80)
 #define TAUFJ0I1_INTNO		(81)

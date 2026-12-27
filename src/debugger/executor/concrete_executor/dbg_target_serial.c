@@ -42,18 +42,11 @@
 #include "concrete_executor/target/dbg_target_serial.h"
 #include "target/target_os_api.h"
 #include <stdio.h>
+#include "device.h"
+#include "athrill_machine_thread.h"
+#include "target_console_input.h"
 
-#define DBG_SERIAL_CHANNEL_NUM	4U
-#define DBG_SERIAL_BUFFER_SIZE	1024U
 
-typedef struct {
-	uint32 count;
-	uint32 write_off;
-	uint32 read_off;
-	uint8  buffer[DBG_SERIAL_BUFFER_SIZE];
-} DbgSerialFifoType;
-
-DbgSerialFifoType dbg_serial_fifo[DBG_SERIAL_CHANNEL_NUM];
 
 Std_ReturnType dbg_serial_in(uint8 channel, uint8 data)
 {
@@ -62,7 +55,7 @@ Std_ReturnType dbg_serial_in(uint8 channel, uint8 data)
 		return STD_E_INVALID;
 	}
 	//printf("dbg_serial_in:channel=%d data=%c\n", channel, data);
-	fifo = &dbg_serial_fifo[channel];
+	fifo = &virtual_cpu.target_state.device.debugger.fifo[channel];
 	if (fifo->count >= DBG_SERIAL_BUFFER_SIZE) {
 		return STD_E_LIMIT;
 	}
@@ -79,14 +72,19 @@ Std_ReturnType dbg_serial_in(uint8 channel, uint8 data)
 
 bool dbg_serial_getchar(uint8 channel, uint8 *data)
 {
+	Rh850DebuggerStateType *debugger = &virtual_cpu.target_state.device.debugger;
 	DbgSerialFifoType *fifo;
 	if (channel >= DBG_SERIAL_CHANNEL_NUM) {
 		return FALSE;
 	}
 
-	fifo = &dbg_serial_fifo[channel];
+	fifo = &debugger->fifo[channel];
 	if (fifo->count == 0U) {
-		return FALSE;
+		if (channel != 1U || !debugger->console_pending) {
+			return FALSE;
+		}
+		debugger->console_pending = cpuemu_console_input_read(0U, data);
+		return debugger->console_pending;
 	}
 	*data = fifo->buffer[fifo->read_off];
 
@@ -100,47 +98,22 @@ bool dbg_serial_getchar(uint8 channel, uint8 *data)
 
 bool dbg_serial_putchar(uint8 channel, uint8 data)
 {
-	if (channel == 0) {
-		printf("%c", data);
-		fflush(stdout);
-	}
-	else {
-		fprintf(stderr, "%c", data);
-		fflush(stderr);
-	}
+	return athrill_machine_console_write(virtual_cpu.target_state.device.machine, channel, data) == 0;
+}
+
+std_bool target_console_input_supported(void)
+{
 	return TRUE;
+}
+
+void target_console_input_arrived(void)
+{
+	virtual_cpu.target_state.device.debugger.console_pending = TRUE;
 }
 
 /*
  * file
  */
-
-typedef struct {
-	int isset;
-	char path[4096];
-	int fd;
-} SerialFileType;
-
-typedef struct {
-	SerialFileType 	file;
-	int				read_off;
-} SerialFileReaderType;
-
-typedef struct {
-	SerialFileType 	file;
-	int				write_off;
-} SerialFileWriterType;
-
-typedef struct {
-	SerialFileReaderType in;
-	SerialFileWriterType out;
-} SerialDeviceFileType;
-static SerialDeviceFileType SerialDeviceFile = {
-		.in.file.isset = -1,
-		.in.file.fd = -1,
-		.out.file.isset = -1,
-		.out.file.fd = -1,
-};
 
 //static Std_ReturnType file_write(SerialFileWriterType *wfile, char c);
 //static Std_ReturnType file_read(SerialFileReaderType *rfile, char *c);
@@ -153,11 +126,11 @@ bool dbg_serial_getchar_file(uint8 channel, uint8 *data)
 {
 	char c;
 #if 0
-	if (file_read(&SerialDeviceFile.in, &c) != STD_E_OK) {
+	if (file_read(&virtual_cpu.target_state.device.debugger.file.in, &c) != STD_E_OK) {
 		return FALSE;
 	}
 #else
-	if (file_cache_read(channel, &SerialDeviceFile.in, &c) != STD_E_OK) {
+	if (file_cache_read(channel, &virtual_cpu.target_state.device.debugger.file.in, &c) != STD_E_OK) {
 		return FALSE;
 	}
 #endif
@@ -172,11 +145,11 @@ bool dbg_serial_putchar_file(uint8 channel, uint8 data)
 {
 	char c = data;
 #if 0
-	if (file_write(&SerialDeviceFile.out, c) != STD_E_OK) {
+	if (file_write(&virtual_cpu.target_state.device.debugger.file.out, c) != STD_E_OK) {
 		return FALSE;
 	}
 #else
-	if (file_cache_write(channel, &SerialDeviceFile.out, c) != STD_E_OK) {
+	if (file_cache_write(channel, &virtual_cpu.target_state.device.debugger.file.out, c) != STD_E_OK) {
 		return FALSE;
 	}
 #endif
@@ -184,8 +157,8 @@ bool dbg_serial_putchar_file(uint8 channel, uint8 data)
 }
 void dbg_serial_flush_file(uint8 channel)
 {
-	file_cache_flush(channel, &SerialDeviceFile.out);
-	file_cache_load(channel, &SerialDeviceFile.in);
+	file_cache_flush(channel, &virtual_cpu.target_state.device.debugger.file.out);
+	file_cache_load(channel, &virtual_cpu.target_state.device.debugger.file.in);
 	//printf("dbg_serial_flush_file:channel=%d\n", channel);
 
 	return;
@@ -355,33 +328,24 @@ static Std_ReturnType file_write(SerialFileWriterType *wfile, char c)
 }
 #endif
 
-#define DBG_SERIAL_CACHE_BUFFER_SIZE	(1024)
-typedef struct {
-	uint32 count;
-	uint32 off;
-	uint32 rcheck_count;
-	uint32 wcheck_count;
-	uint8  buffer[DBG_SERIAL_CACHE_BUFFER_SIZE];
-} DbgSerialCacheBufferType;
 
-static DbgSerialCacheBufferType DbgSerialCacheWriteBuffer[DBG_SERIAL_CHANNEL_NUM];
-static DbgSerialCacheBufferType DbgSerialCacheReadBuffer[DBG_SERIAL_CHANNEL_NUM];
 
 static void file_cache_flush(uint8 channel, SerialFileWriterType *wfile)
 {
+	Rh850DebuggerStateType *cache = &virtual_cpu.target_state.device.debugger;
 	int err;
 	struct stat buf;
 
-	if (DbgSerialCacheWriteBuffer[channel].count == 0) {
+	if (cache->write_cache[channel].count == 0) {
 		return;
 	}
-	else if (DbgSerialCacheWriteBuffer[channel].count < 128) {
-		DbgSerialCacheWriteBuffer[channel].wcheck_count++;
-		if (DbgSerialCacheWriteBuffer[channel].wcheck_count < 10000) {
+	else if (cache->write_cache[channel].count < 128) {
+		cache->write_cache[channel].wcheck_count++;
+		if (cache->write_cache[channel].wcheck_count < 10000) {
 			return;
 		}
 		else {
-			DbgSerialCacheWriteBuffer[channel].wcheck_count = 0;
+			cache->write_cache[channel].wcheck_count = 0;
 		}
 	}
 
@@ -398,14 +362,14 @@ static void file_cache_flush(uint8 channel, SerialFileWriterType *wfile)
 		exit(1);
 	}
 
-	err = write(wfile->file.fd, (char*)DbgSerialCacheWriteBuffer[channel].buffer, DbgSerialCacheWriteBuffer[channel].count);
-	if (err != DbgSerialCacheWriteBuffer[channel].count) {
+	err = write(wfile->file.fd, (char*)cache->write_cache[channel].buffer, cache->write_cache[channel].count);
+	if (err != cache->write_cache[channel].count) {
 		printf("write error:%s\n", wfile->file.path);
 		exit(1);
 	}
-	//printf("flush_size=%d\n", DbgSerialCacheWriteBuffer[channel].count);
-	DbgSerialCacheWriteBuffer[channel].count = 0;
-	DbgSerialCacheWriteBuffer[channel].off = 0;
+	//printf("flush_size=%d\n", cache->write_cache[channel].count);
+	cache->write_cache[channel].count = 0;
+	cache->write_cache[channel].off = 0;
 	wfile->write_off++;
 
 	err = close(wfile->file.fd);
@@ -419,6 +383,7 @@ static void file_cache_flush(uint8 channel, SerialFileWriterType *wfile)
 
 static Std_ReturnType file_cache_load(uint8 channel, SerialFileReaderType *rfile)
 {
+	Rh850DebuggerStateType *cache = &virtual_cpu.target_state.device.debugger;
 	int err;
 	int read_size;
 	int cache_size;
@@ -426,15 +391,15 @@ static Std_ReturnType file_cache_load(uint8 channel, SerialFileReaderType *rfile
 	int off;
 	struct stat buf;
 
-	if (DbgSerialCacheReadBuffer[channel].count > 0) {
+	if (cache->read_cache[channel].count > 0) {
 		return STD_E_OK;
 	} else {
-		DbgSerialCacheReadBuffer[channel].rcheck_count++;
-		if (DbgSerialCacheReadBuffer[channel].rcheck_count < 100) {
+		cache->read_cache[channel].rcheck_count++;
+		if (cache->read_cache[channel].rcheck_count < 100) {
 			return STD_E_NOENT;
 		}
 		else {
-			DbgSerialCacheReadBuffer[channel].rcheck_count = 0;
+			cache->read_cache[channel].rcheck_count = 0;
 		}
 	}
 
@@ -456,11 +421,11 @@ static Std_ReturnType file_cache_load(uint8 channel, SerialFileReaderType *rfile
 		printf("lseek error:%s\n", rfile->file.path);
 		exit(1);
 	}
-	if (DbgSerialCacheReadBuffer[channel].off >= DBG_SERIAL_CACHE_BUFFER_SIZE) {
-		DbgSerialCacheReadBuffer[channel].off = 0;
+	if (cache->read_cache[channel].off >= DBG_SERIAL_CACHE_BUFFER_SIZE) {
+		cache->read_cache[channel].off = 0;
 	}
 
-	off = DbgSerialCacheReadBuffer[channel].off;
+	off = cache->read_cache[channel].off;
 	cache_size = DBG_SERIAL_CACHE_BUFFER_SIZE - off;
 	if (cache_size > fread_size) {
 		read_size = fread_size;
@@ -472,41 +437,56 @@ static Std_ReturnType file_cache_load(uint8 channel, SerialFileReaderType *rfile
 		return STD_E_NOENT;
 	}
 
-	err = read(rfile->file.fd, (char*)&DbgSerialCacheReadBuffer[channel].buffer[off], read_size);
+	err = read(rfile->file.fd, (char*)&cache->read_cache[channel].buffer[off], read_size);
 	if (err <= 0) {
 		//TODO printf("read error:%s err=%d errno=%d size=%d off=%d read_size=%d\n", rfile->file.path, err, errno, buf.st_size, rfile->read_off, read_size);
 		exit(1);
 	}
 	rfile->read_off += err;
-	DbgSerialCacheReadBuffer[channel].count += err;
+	cache->read_cache[channel].count += err;
 
 	return STD_E_OK;
 }
 static Std_ReturnType file_cache_write(uint8 channel, SerialFileWriterType *wfile, char c)
 {
-	uint32 off = DbgSerialCacheWriteBuffer[channel].off;
-	if (DbgSerialCacheWriteBuffer[channel].count == DBG_SERIAL_CACHE_BUFFER_SIZE) {
+	Rh850DebuggerStateType *cache = &virtual_cpu.target_state.device.debugger;
+	uint32 off = cache->write_cache[channel].off;
+	if (cache->write_cache[channel].count == DBG_SERIAL_CACHE_BUFFER_SIZE) {
 		file_cache_flush(channel, wfile);
 	}
-	DbgSerialCacheWriteBuffer[channel].buffer[off] = c;
-	DbgSerialCacheWriteBuffer[channel].count++;
-	DbgSerialCacheWriteBuffer[channel].off++;
+	cache->write_cache[channel].buffer[off] = c;
+	cache->write_cache[channel].count++;
+	cache->write_cache[channel].off++;
 	//printf("file_cache_write:c=%c\n", c);
 	return STD_E_OK;
 }
 
 static Std_ReturnType file_cache_read(uint8 channel, SerialFileReaderType *rfile, char *c)
 {
-	uint32 off = DbgSerialCacheReadBuffer[channel].off;
-	if (DbgSerialCacheReadBuffer[channel].count == 0) {
+	Rh850DebuggerStateType *cache = &virtual_cpu.target_state.device.debugger;
+	uint32 off = cache->read_cache[channel].off;
+	if (cache->read_cache[channel].count == 0) {
 		return STD_E_NOENT;
 	}
-	*c = DbgSerialCacheReadBuffer[channel].buffer[off];
-	DbgSerialCacheReadBuffer[channel].count--;
-	DbgSerialCacheReadBuffer[channel].off++;
+	*c = cache->read_cache[channel].buffer[off];
+	cache->read_cache[channel].count--;
+	cache->read_cache[channel].off++;
 	if (off >= DBG_SERIAL_CACHE_BUFFER_SIZE) {
 		off = 0;
 	}
 	return STD_E_OK;
 }
 
+
+void dbg_serial_destroy(Rh850DebuggerStateType *debugger)
+{
+	if (debugger->file.in.file.fd >= 0) {
+		close(debugger->file.in.file.fd);
+		debugger->file.in.file.fd = -1;
+	}
+	if (debugger->file.out.file.fd >= 0) {
+		close(debugger->file.out.file.fd);
+		debugger->file.out.file.fd = -1;
+	}
+	dbg_serial_destroy_tcp(debugger);
+}

@@ -49,8 +49,8 @@
 #include "canbus/can_bus.h"
 #include "can_tx_history.h"
 
-extern void can_tx_init(CanBusOperationType *canbus_op);
-extern void can_tx_proc(void);
-extern void can_tx_done(void);
+extern void can_tx_select(CanChannelIdType cid);
+extern void can_tx_event(CanChannelIdType cid, CanBusEventKind kind);
+extern void can_tx_abort(CanChannelIdType cid, CanBufferIdxType index);
 
 #endif /* _CAN_TX_H_ */

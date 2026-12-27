@@ -39,295 +39,215 @@
  *
  *  $Id$
  */
-#include "can_tx.h"
+#include "can_state.h"
+#include "can_rx.h"
+#ifdef RH850_ENABLE_DEVICE_BUS_CAN
+#include "athrill_can_frame.h"
+#endif
 
-typedef struct {
-	CanModeGlobalType 			*can_mode_global;
-	CanTxRxFifoControlType		*can_tx_fifo;
-	CanTxBufferControlType		*can_tx_buffer;
-	struct {
-		CanBufferIdxType bufidx;
-		CanDataType txdata;
-		CanTxHistoryDataType	history;
-		Std_ReturnType (*get_txdata) (CanChannelIdType cid, CanBufferIdxType txbufno, CanDataType *txdata);
-		Std_ReturnType (*notify_txdone) (CanChannelIdType cid, CanBufferIdxType txbufno);
-	} txreq[CAN_CHANNEL_NUM];
-} CanTxControlType;
-
-static CanTxControlType can_tx_control;
-
-static Std_ReturnType can_tx_select_buffer_prio_bufno(CanChannelIdType cid);
-static Std_ReturnType can_tx_select_buffer_prio_standard(CanChannelIdType cid);
-static Std_ReturnType can_tx_select_buffer(CanChannelIdType cid);
-static Std_ReturnType can_tx_send(CanChannelIdType cid);
-
-static CanBusOperationType *canbus_tx_operation;
-static CanModeGlobalType *can_tx_mode_global;
-void can_tx_init(CanBusOperationType *canbus_op)
+static uint32 can_tx_priority(const CanDataType *data)
 {
-	can_tx_mode_global = &can_mode_global;
-	canbus_tx_operation = canbus_op;
-	can_tx_control.can_mode_global = &can_mode_global;
-	can_tx_control.can_tx_fifo = &can_txrx_fifo_control;
-	can_tx_control.can_tx_buffer = &can_tx_buffer_control;
-	return;
+#ifdef RH850_ENABLE_DEVICE_BUS_CAN
+	AthrillDeviceBusCan frame = {
+		.id = data->id,
+		.extended = data->ide,
+		.remote = data->rtr
+	};
+	return athrill_can_priority(&frame);
+#else
+	uint32 base = data->ide ? data->id >> 18U : data->id & 0x7ffU;
+	uint32 tail = data->ide ? (3U << 19U) | ((data->id & 0x3ffffU) << 1U) : 0U;
+	return (base << 21U) | tail | (data->rtr << (data->ide ? 0U : 20U));
+#endif
 }
 
-void can_tx_proc(void)
+static void consider(CanTxRequest *best, const CanDataType *data, uint8 type,
+	CanBufferIdxType index, CanBufferIdxType number)
 {
-	Std_ReturnType err;
-	CanChannelIdType cid;
-
-	if (can_tx_mode_global->mode != GlobalMode_RUN) {
+	if (best->pending && !can_mode_global.config.enable_tx_bufno_first) {
+		uint32 priority = can_tx_priority(data);
+		uint32 previous = can_tx_priority(&best->data);
+		if (priority > previous || (priority == previous && number >= best->history.bufno)) {
+			return;
+		}
+	}
+	else if (best->pending && number >= best->history.bufno) {
 		return;
 	}
-
-	for (cid = 0; cid < CAN_CHANNEL_NUM; cid++) {
-		if (can_tx_mode_global->channel[cid].mode != ChannelMode_COMM) {
-			continue;
-		}
-		if (can_tx_mode_global->channel[cid].comm_mode != ChannelModeComm_IDLE) {
-			continue;
-		}
-		err = can_tx_select_buffer(cid);
-		if (err != STD_E_OK) {
-			continue;
-		}
-		can_mode_channel_event(&can_tx_mode_global->channel[cid], CanModeChannelEvent_COMM_TX_START);
-		if (can_tx_mode_global->channel[cid].comm_mode != ChannelModeComm_TX) {
-			continue;
-		}
-		(void)can_tx_send(cid);
-	}
-	return;
+	best->pending = TRUE;
+	best->data = *data;
+	best->index = index;
+	best->history.buftype = type;
+	best->history.bufno = number;
+	best->history.label = data->label;
 }
 
-void can_tx_done(void)
+static CanTxRequest select_request(CanChannelIdType cid)
 {
-	Std_ReturnType err;
-	CanChannelIdType cid;
-
-	if (can_tx_mode_global->mode != GlobalMode_RUN) {
-		return;
-	}
-
-	for (cid = 0; cid < CAN_CHANNEL_NUM; cid++) {
-		if (can_tx_mode_global->channel[cid].mode != ChannelMode_COMM) {
-			continue;
-		}
-		if (can_tx_mode_global->channel[cid].comm_mode != ChannelModeComm_TX) {
-			continue;
-		}
-		if (canbus_tx_operation->tx.is_done(cid) == FALSE) {
-			continue;
-		}
-		err = can_tx_control.txreq[cid].notify_txdone(cid, can_tx_control.txreq[cid].bufidx);
-		if (err == STD_E_OK) {
-			can_tx_control.txreq[cid].get_txdata = NULL;
-			can_tx_control.txreq[cid].notify_txdone = NULL;
-			can_mode_channel_event(&can_tx_mode_global->channel[cid], CanModeChannelEvent_COMM_TX_DONE);
-		}
-	}
-	return;
-}
-
-
-static Std_ReturnType can_tx_select_buffer(CanChannelIdType cid)
-{
-	can_tx_control.txreq[cid].get_txdata = NULL;
-	can_tx_control.txreq[cid].notify_txdone = NULL;
-	if (can_tx_control.can_mode_global->config.enable_tx_bufno_first == TRUE) {
-		return can_tx_select_buffer_prio_bufno(cid);
-	}
-	else {
-		return can_tx_select_buffer_prio_standard(cid);
-	}
-}
-/*
-  * 送信要求があるバッファの中で、最も小さいバッファ番号
- * の送信バッファのメッセージが最初に送信されます。送受信 FIFO バッファが送信バッファ
- * にリンクしている場合は、リンク先の送信バッファ番号で判定されます。
- */
-static Std_ReturnType can_tx_select_buffer_prio_bufno(CanChannelIdType cid)
-{
-	CanBufferIdType min_tx_bufno = CAN_TX_BUFFER_ID(CAN_CHANNEL_NUM, CAN_TX_CHANNEL_BUFFER_NUM);
-	CanBufferIdxType bufno;
-	bool is_tx_buffer = TRUE;
-
-	/*
-	 * 送信バッファ
-	 */
-	for (bufno = 0; bufno < CAN_TX_CHANNEL_BUFFER_NUM; bufno++) {
-		if (can_tx_control.can_tx_buffer->buf[cid][bufno].ctrl.req_tx == TRUE) {
-			min_tx_bufno = CAN_TX_BUFFER_ID(cid, bufno);
-			break;
-		}
-	}
-	/*
-	 * 送受信FIFOバッファ
-	 */
-	for (bufno = 0; bufno < CAN_TXRX_CHANNEL_FIFO_NUM; bufno++) {
-		if (can_tx_control.can_tx_fifo->buf[cid][bufno].config.mode != CAN_TXRX_FIFO_MODE_TX) {
-			continue;
-		}
-		if (can_tx_control.can_tx_fifo->buf[cid][bufno].fifo_control.count <= 0) {
-			continue;
-		}
-		if (CAN_TX_BUFFER_ID(cid, can_tx_control.can_tx_fifo->buf[cid][bufno].config.tx_bufno) < min_tx_bufno) {
-			min_tx_bufno = can_tx_control.can_tx_fifo->buf[cid][bufno].config.tx_bufno;
-			is_tx_buffer = FALSE;
-		}
-	}
-	if (min_tx_bufno == CAN_TX_BUFFER_ID(CAN_CHANNEL_NUM, CAN_TX_CHANNEL_BUFFER_NUM)) {
-		return STD_E_NOENT;
-	}
-
-	can_tx_control.txreq[cid].bufidx = CAN_TX_BUFFER_IDX(min_tx_bufno);
-	if (is_tx_buffer == TRUE) {
-		can_tx_control.txreq[cid].history.buftype = CAN_TX_HISTORY_BUFTYPE_BUFFER;
-		can_tx_control.txreq[cid].history.bufno = min_tx_bufno;
-		can_tx_control.txreq[cid].get_txdata = can_txbuffer_get_txdata;
-		can_tx_control.txreq[cid].notify_txdone = can_txbuffer_notify_txdone;
-	}
-	else {
-		can_tx_control.txreq[cid].history.buftype = CAN_TX_HISTORY_BUFTYPE_FIFO;
-		can_tx_control.txreq[cid].history.bufno = ( (cid * CAN_TXRX_CHANNEL_FIFO_NUM) + bufno );
-		can_tx_control.txreq[cid].get_txdata = can_txrxfifo_get_txdata;
-		can_tx_control.txreq[cid].notify_txdone = can_txrxfifo_notify_txdone;
-	}
-	can_tx_control.txreq[cid].history.label = can_tx_control.txreq[cid].txdata.label;
-	return STD_E_OK;
-}
-/*
- * アービトレーション仕様
- *
- * (1) IDの優先順位
- *     IDの値が小さい方が優先度が高い
- *
- * (2) data frame and remote frame 優先順位
- *     データフレームの方が優先度が高い
- *
- * (3) standard format と extended format の優先順位
- *     標準フォーマットの方が優先度が高い
- *
- */
-
-static uint32 can_get_check_id(CanDataType *data)
-{
-	uint32 checkid;
-	uint32 stdid = (data->id & 0x7FF);/* 0:10 */
-	uint32 extid = (data->id & 0x1FFFF800); /* 13:30 */
-
-	checkid = stdid;
-	if (data->ide == TRUE) {
-		checkid |= (1U << 11U); /* SRR */
-		checkid |= (1U << 12U); /* IDE */
-		checkid |= (extid << 13U); /* extid */
-		if (data->rtr == TRUE) {
-			checkid |= (1U << 31U); /* RTR */
-		}
-	}
-	else {
-		if (data->rtr == TRUE) {
-			checkid |= (1U << 11U); /* RTR */
-		}
-	}
-	return checkid;
-}
-
-static Std_ReturnType can_tx_select_buffer_prio_standard(CanChannelIdType cid)
-{
-	CanBufferIdxType candidate_bufno = -1;
-	CanBufferIdxType bufno;
-	uint32 min_id = -1;
-	uint32 checkid;
+	CanTxRequest best = {0};
 	CanDataType data;
-	uint8 buftype = -1;
-	/*
-	 * 送信バッファ
-	 */
-	for (bufno = 0; bufno < CAN_TX_CHANNEL_BUFFER_NUM; bufno++) {
-		if (can_tx_control.can_tx_buffer->buf[cid][bufno].ctrl.req_tx == TRUE) {
-			if (can_txbuffer_peek_txdata(cid, bufno, &data) != STD_E_OK) {
-				continue;
-			}
-			checkid = can_get_check_id(&data);
-			if (checkid < min_id) {
-				min_id = checkid;
-				candidate_bufno = bufno;
-				buftype = CAN_TX_HISTORY_BUFTYPE_BUFFER;
-			}
+	for (CanBufferIdxType i = 0; i < CAN_TX_CHANNEL_BUFFER_NUM; i++) {
+		if (can_txbuffer_peek_txdata(cid, i, &data) == STD_E_OK) {
+			consider(&best, &data, CAN_TX_HISTORY_BUFTYPE_BUFFER, i, i);
+		}
+		if (!can_mode_global.config.enable_tx_bufno_first &&
+				can_txque_peek_txdata(cid, i, &data) == STD_E_OK) {
+			consider(&best, &data, CAN_TX_HISTORY_BUFTYPE_QUEUE, i, i);
 		}
 	}
-	/*
-	 * 送受信FIFOバッファ
-	 */
-	for (bufno = 0; bufno < CAN_TXRX_CHANNEL_FIFO_NUM; bufno++) {
-		if (can_txrxfifo_peek_txdata(cid, bufno, &data) != STD_E_OK) {
-			continue;
-		}
-		checkid = can_get_check_id(&data);
-		if (checkid < min_id) {
-			min_id = checkid;
-			candidate_bufno = bufno;
-			buftype = CAN_TX_HISTORY_BUFTYPE_FIFO;
+	for (CanBufferIdxType i = 0; i < CAN_TXRX_CHANNEL_FIFO_NUM; i++) {
+		if (can_txrxfifo_peek_txdata(cid, i, &data) == STD_E_OK) {
+			CanBufferIdxType link = can_txrx_fifo_control.buf[cid][i].config.tx_bufno;
+			consider(&best, &data, CAN_TX_HISTORY_BUFTYPE_FIFO, i, link);
 		}
 	}
-	if (can_tx_queue[cid].config.enable_queue == TRUE) {
-		// 送信キュー
-		for (bufno = 0; bufno < CAN_TX_CHANNEL_BUFFER_NUM; bufno++) {
-			if (can_txque_peek_txdata(cid, bufno, &data) != STD_E_OK) {
-				continue;
-			}
-			checkid = can_get_check_id(&data);
-			if (checkid < min_id) {
-				min_id = checkid;
-				candidate_bufno = bufno;
-				buftype = CAN_TX_HISTORY_BUFTYPE_QUEUE;
-			}
-		}
+	if (best.history.buftype == CAN_TX_HISTORY_BUFTYPE_BUFFER) {
+		best.one_shot = can_tx_buffer_control.buf[cid][best.index].ctrl.one_shot;
 	}
-
-	if (min_id == -1) {
-		return STD_E_NOENT;
-	}
-	can_tx_control.txreq[cid].bufidx = candidate_bufno;
-	if (buftype == CAN_TX_HISTORY_BUFTYPE_BUFFER) {
-		can_tx_control.txreq[cid].history.buftype = CAN_TX_HISTORY_BUFTYPE_BUFFER;
-		can_tx_control.txreq[cid].history.bufno = CAN_TX_BUFFER_ID(cid, candidate_bufno);
-		can_tx_control.txreq[cid].get_txdata = can_txbuffer_get_txdata;
-		can_tx_control.txreq[cid].notify_txdone = can_txbuffer_notify_txdone;
-	}
-	else if (buftype == CAN_TX_HISTORY_BUFTYPE_FIFO) {
-		can_tx_control.txreq[cid].history.buftype = CAN_TX_HISTORY_BUFTYPE_FIFO;
-		can_tx_control.txreq[cid].history.bufno = ( (cid * CAN_TXRX_CHANNEL_FIFO_NUM) + candidate_bufno );
-		can_tx_control.txreq[cid].get_txdata = can_txrxfifo_get_txdata;
-		can_tx_control.txreq[cid].notify_txdone = can_txrxfifo_notify_txdone;
-	}
-	else {
-		can_tx_control.txreq[cid].history.buftype = CAN_TX_HISTORY_BUFTYPE_QUEUE;
-		can_tx_control.txreq[cid].history.bufno = CAN_TX_BUFFER_ID(cid, candidate_bufno);
-		can_tx_control.txreq[cid].get_txdata = can_txque_get_txdata;
-		can_tx_control.txreq[cid].notify_txdone = can_txque_notify_txdone;
-	}
-	can_tx_control.txreq[cid].history.label = can_tx_control.txreq[cid].txdata.label;
-	return STD_E_OK;
+	return best;
 }
 
-static Std_ReturnType can_tx_send(CanChannelIdType cid)
+static void finish_buffer(CanTxBufferType *buffer, uint8 result)
 {
-	Std_ReturnType err;
+	buffer->status.result = result;
+	buffer->status.sending = FALSE;
+	buffer->ctrl.req_tx = FALSE;
+	buffer->ctrl.abort = FALSE;
+	buffer->ctrl.one_shot = FALSE;
+}
 
-	err = can_tx_control.txreq[cid].get_txdata(cid, can_tx_control.txreq[cid].bufidx, &can_tx_control.txreq[cid].txdata);
-	if (err != STD_E_OK) {
-		printf("ERROR: can_tx_send()/get_txdata(): cid=%u bufidx=%u err=%d\n", cid, can_tx_control.txreq[cid].bufidx, err);
-		return err;
+void can_tx_abort(CanChannelIdType cid, CanBufferIdxType index)
+{
+	CanTxRequest *tx = &can_device_state()->line[cid].tx;
+	CanTxBufferType *buffer = &can_tx_buffer_control.buf[cid][index];
+	if (tx->pending && tx->history.buftype == CAN_TX_HISTORY_BUFTYPE_BUFFER && tx->index == index) {
+		buffer->ctrl.abort = TRUE;
 	}
-	err = canbus_tx_operation->tx.start_send(cid, &can_tx_control.txreq[cid].txdata);
-	if (err != STD_E_OK) {
-		printf("ERROR: can_tx_send()/start_send(): cid=%u bufidx=%u err=%d\n", cid, can_tx_control.txreq[cid].bufidx, err);
-		return err;
+	else {
+		finish_buffer(buffer, CAN_TX_BUFFER_RESULT_ABORT);
 	}
-	can_txhl_put_thldata(cid, &can_tx_control.txreq[cid].history);
-	return STD_E_OK;
+}
+
+void can_tx_select(CanChannelIdType cid)
+{
+	CanLine *line = &can_device_state()->line[cid];
+	CanModeChannelType *channel = &can_mode_global.channel[cid];
+	if (line->tx.started) {
+		return;
+	}
+	CanTxRequest next = {0};
+	if (can_mode_global.mode == GlobalMode_RUN && channel->mode == ChannelMode_COMM &&
+			can_test_mode(channel) != 1U) {
+		next = select_request(cid);
+	}
+	if (line->tx.pending) {
+		if (next.pending && next.index == line->tx.index &&
+				next.history.buftype == line->tx.history.buftype) {
+			return;
+		}
+		can_line_cancel(cid);
+		if (line->tx.history.buftype == CAN_TX_HISTORY_BUFTYPE_BUFFER) {
+			CanTxBufferType *buffer = &can_tx_buffer_control.buf[cid][line->tx.index];
+			if (buffer->ctrl.abort) {
+				finish_buffer(buffer, CAN_TX_BUFFER_RESULT_ABORT);
+			}
+		}
+	}
+	line->tx = next;
+	if (next.pending) {
+		can_line_start(cid);
+	}
+}
+
+static void record_success(CanChannelIdType cid, CanTxRequest *tx)
+{
+	CanModeChannelType *channel = &can_mode_global.channel[cid];
+	if (channel->tec != 0) {
+		channel->tec--;
+	}
+	if (can_test_mode(channel) >= 2U) {
+		CanDataType received = tx->data;
+		if (received.rtr) {
+			memset(received.data, 0, sizeof(received.data));
+		}
+		can_rx_deliver(cid, &received);
+	}
+	if (tx->history.buftype == CAN_TX_HISTORY_BUFTYPE_FIFO) {
+		can_txrxfifo_notify_txdone(cid, tx->index);
+	}
+	else if (tx->history.buftype == CAN_TX_HISTORY_BUFTYPE_QUEUE) {
+		can_txque_notify_txdone(cid, tx->index);
+	}
+	else if (!can_tx_history[cid].config.select_tx_buffer) {
+		return;
+	}
+	if (tx->data.history) {
+		can_txhl_put_thldata(cid, &tx->history);
+	}
+}
+
+static void ack_error(CanModeChannelType *channel)
+{
+	if (!(channel->control & (1U << 23U)) || !(channel->errors & 0x7f00U)) {
+		channel->errors |= (1U << 10U) | 1U;
+	}
+	/* A passive transmitter seeing only missing ACKs stays passive. */
+	if (channel->tec < 128U) {
+		channel->tec += 8U;
+		if (channel->tec == 96U) {
+			channel->errors |= 2U;
+		}
+		if (channel->tec == 128U) {
+			channel->errors |= 4U;
+		}
+	}
+}
+
+void can_tx_event(CanChannelIdType cid, CanBusEventKind kind)
+{
+	CanLine *line = &can_device_state()->line[cid];
+	CanTxRequest *tx = &line->tx;
+	CanModeChannelType *channel = &can_mode_global.channel[cid];
+	CanTxBufferType *buffer = NULL;
+	if (tx->history.buftype == CAN_TX_HISTORY_BUFTYPE_BUFFER) {
+		buffer = &can_tx_buffer_control.buf[cid][tx->index];
+	}
+	if (kind == CAN_STARTED) {
+		tx->started = TRUE;
+		if (buffer != NULL) {
+			buffer->status.sending = TRUE;
+		}
+		can_mode_channel_event(channel, CanModeChannelEvent_COMM_TX_START);
+		return;
+	}
+	if (kind == CAN_LOST) {
+		channel->errors |= 1U << 7U;
+	}
+	if (kind == CAN_NO_ACK) {
+		ack_error(channel);
+	}
+	if (tx->started) {
+		can_mode_channel_event(channel, CanModeChannelEvent_COMM_TX_DONE);
+	}
+	tx->started = FALSE;
+	if (buffer != NULL) {
+		buffer->status.sending = FALSE;
+		if (kind == CAN_SENT) {
+			finish_buffer(buffer, buffer->ctrl.abort ? 3U : CAN_TX_BUFFER_RESULT_OK);
+		}
+		else if (tx->one_shot || buffer->ctrl.abort) {
+			finish_buffer(buffer, CAN_TX_BUFFER_RESULT_ABORT);
+		}
+	}
+	if (kind == CAN_SENT) {
+		record_success(cid, tx);
+	}
+	/* DB-43 keeps a losing request unless it was single-shot. */
+	if (kind == CAN_LOST && !tx->one_shot) {
+		if (buffer == NULL || buffer->ctrl.req_tx) {
+			return;
+		}
+		can_line_cancel(cid);
+	}
+	tx->pending = FALSE;
 }

@@ -54,7 +54,7 @@ static Std_ReturnType clock_put_data16(MpuAddressRegionType *region, CoreIdType 
 static Std_ReturnType clock_put_data32(MpuAddressRegionType *region, CoreIdType core_id, uint32 addr, uint32 data);
 static Std_ReturnType clock_get_pointer(MpuAddressRegionType *region, CoreIdType core_id, uint32 addr, uint8 **data);
 
-MpuAddressRegionOperationType	clock_memory_operation = {
+const MpuAddressRegionOperationType	clock_memory_operation = {
 		.get_data8 		= 	clock_get_data8,
 		.get_data16		=	clock_get_data16,
 		.get_data32		=	clock_get_data32,
@@ -66,11 +66,11 @@ MpuAddressRegionOperationType	clock_memory_operation = {
 		.get_pointer	= clock_get_pointer,
 };
 
-static MpuAddressRegionType *clock_region;
+
 
 void device_init_clock(MpuAddressRegionType *region)
 {
-	clock_region = region;
+	virtual_cpu.target_state.device.clock.region = region;
 	return;
 }
 

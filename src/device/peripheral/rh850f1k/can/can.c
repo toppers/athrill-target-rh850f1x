@@ -39,7 +39,11 @@
  *
  *  $Id$
  */
+#include "can_state.h"
 #include "can.h"
+#include "cpu.h"
+#include <stdlib.h>
+#include <stddef.h>
 #include "device.h"
 #include "std_errno.h"
 #include "mpu_types.h"
@@ -74,7 +78,7 @@ MpuAddressRegionOperationType	can_memory_operation = {
 		.get_pointer	= can_get_pointer,
 };
 
-void can_reset(void)
+static void can_reset(void)
 {
 	CanChannelIdType cid;
 
@@ -93,59 +97,168 @@ void can_reset(void)
 	can_register_reset_tx_queue(CanRegisterResetType_MCU_RESET);
 	can_register_reset_tx_history(CanRegisterResetType_MCU_RESET);
 }
-static uint32 can_clock_fd = 50000;
+static const CanBusOperationType *legacy_transport(void)
+{
+#ifdef RH850_ENABLE_HAKO_CAN
+	char *asset_name;
+	if (cpuemu_get_devcfg_string("DEBUG_FUNC_HAKO_ASSET_NAME", &asset_name) == STD_E_OK) {
+		return &can_bus_operation_impl_hako;
+	}
+#endif
+#ifdef RH850_ENABLE_MROS_CAN
+	return &can_bus_operation_impl_ros;
+#else
+	return NULL;
+#endif
+}
 
 void device_init_can(MpuAddressRegionType *region)
 {
-	int ret = STD_E_NOENT;
-#ifdef RH850_ENABLE_HAKO_CAN
-	char *asset_name = NULL;
-	ret = cpuemu_get_devcfg_string("DEBUG_FUNC_HAKO_ASSET_NAME", &asset_name);
-#endif
-	(void)cpuemu_get_devcfg_value("DEVICE_CONFIG_CAN_FD", &can_clock_fd);
-
+	device_destroy_can();
+	struct CanDeviceState *state = calloc(1, sizeof(*state));
+	if (state == NULL) {
+		fprintf(stderr, "ERROR: CAN allocation failed\n");
+		virtual_cpu.target_state.device.failed = TRUE;
+		return;
+	}
+	virtual_cpu.target_state.device.can = state;
+	state->region = region;
+	state->mhz = cpuemu_get_cpu_frequency();
+	state->poll_period = 50000;
+	(void)cpuemu_get_devcfg_value("DEVICE_CONFIG_CAN_FD", &state->poll_period);
+	if (!state->poll_period) {
+		state->poll_period = 1;
+	}
+	state->legacy = legacy_transport();
+	memset(region->data, 0, region->size);
 	can_reset();
-	if (ret == STD_E_NOENT) {
-		can_rx_init(&can_bus_operation_impl_ros);
-		can_tx_init(&can_bus_operation_impl_ros);
-		can_bus_operation_impl_ros.init();
+	/* Without DEBUG_FUNC_ENABLE_CAN the registers answer and nothing is sent. */
+	if (virtual_cpu.target_state.device.enable_can) {
+		can_line_init(state);
+		if (state->polling) {
+			/* Active mROS and Hakoniwa transports run alongside the CPU. */
+			virtual_cpu.target_state.device.tick_every_clock = TRUE;
+		}
 	}
-	else {
-#ifdef RH850_ENABLE_HAKO_CAN
-		can_rx_init(&can_bus_operation_impl_hako);
-		can_tx_init(&can_bus_operation_impl_hako);
-		can_bus_operation_impl_hako.init();
-#else
-		can_rx_init(&can_bus_operation_impl_ros);
-		can_tx_init(&can_bus_operation_impl_ros);
-		can_bus_operation_impl_ros.init();
-#endif
-	}
+}
 
-	return;
+void device_reset_can(void)
+{
+	struct CanDeviceState *state = can_device_state();
+	if (state == NULL) {
+		return;
+	}
+	can_line_close(state, TRUE);
+	memset(state->region->data, 0, state->region->size);
+	memset(&state->mode_global, 0, sizeof(*state) - offsetof(struct CanDeviceState, mode_global));
+	state->msg_lost = FALSE;
+	state->next_poll = 0;
+	state->dirty = TRUE;
+	can_reset();
+}
+
+void device_destroy_can(void)
+{
+	struct CanDeviceState *state = can_device_state();
+	if (state == NULL) {
+		return;
+	}
+	can_line_close(state, FALSE);
+	if (state->legacy_state != NULL) {
+		state->legacy->destroy();
+	}
+	free(state);
+	virtual_cpu.target_state.device.can = NULL;
+}
+
+static void poll_legacy(struct CanDeviceState *state, CanChannelIdType cid)
+{
+	CanDataType data = {0};
+	CanLine *line = &state->line[cid];
+	if (can_mode_global.mode != GlobalMode_RUN ||
+			can_mode_global.channel[cid].mode != ChannelMode_COMM ||
+			can_test_mode(&can_mode_global.channel[cid]) >= 2U) {
+		return;
+	}
+	if (state->legacy->rx.is_arrived(cid) && state->legacy->rx.receive(cid, &data)) {
+		can_rx_deliver(cid, &data);
+	}
+	can_tx_select(cid);
+	if (line->tx.started && state->legacy->tx.is_done(cid)) {
+		can_tx_event(cid, CAN_SENT);
+	}
+}
+
+/* Both a batch and a halted CPU stop at the next event. */
+static void limit_skip(const struct CanDeviceState *state, DeviceClockType *dev_clock)
+{
+	if (state->next_event == UINT64_MAX) {
+		return;
+	}
+	uint64 interval = state->next_event > dev_clock->clock ? state->next_event - dev_clock->clock : 1U;
+	if (interval < dev_clock->min_intr_interval) {
+		dev_clock->min_intr_interval = interval;
+	}
 }
 
 void device_supply_clock_can(DeviceClockType *dev_clock)
 {
-	if ((dev_clock->clock % can_clock_fd) == 0) {
-		can_rx_proc();
-		can_tx_proc();
-		can_tx_done();
+	struct CanDeviceState *state = can_device_state();
+	if (state == NULL) {
+		return;
+	}
+	uint64 clock = dev_clock->clock;
+	bool poll = state->polling && clock >= state->next_poll;
+	if (!state->dirty && !poll && state->active && clock < state->next_event) {
+		/* A boundary can publish a new arrival even when the port was idle. */
+		for (uint32 mask = state->active; mask != 0; mask &= mask - 1U) {
+			CanLine *line = &state->line[__builtin_ctz(mask)];
+			uint64 ns = state->ops->next_event(line->port).ns;
+			if (ns != UINT64_MAX) {
+				uint64 next = can_clock_at(ns);
+				if (next < state->next_event) {
+					state->next_event = next;
+				}
+			}
+		}
+	}
+	if (!state->dirty && !poll && clock < state->next_event) {
+		limit_skip(state, dev_clock);
+		return;
+	}
+	state->clock = clock;
+	state->next_event = UINT64_MAX;
+	state->changed = state->dirty || poll;
+	if (poll) {
+		state->next_poll = clock + state->poll_period - clock % state->poll_period;
+	}
+	for (CanChannelIdType cid = 0; cid < CAN_CHANNEL_NUM; cid++) {
+		CanLine *line = &state->line[cid];
+		if (state->dirty) {
+			can_line_update(cid);
+		}
+		if (line->legacy && can_test_mode(&state->mode_global.channel[cid]) < 2U) {
+			if (poll) {
+				poll_legacy(state, cid);
+			}
+			continue;
+		}
+		if (!line->bus_state && !line->tx.pending && !state->dirty && !state->changed) {
+			continue;
+		}
+		uint64 next = can_line_events(cid);
+		if (next < state->next_event) {
+			state->next_event = next;
+		}
+	}
+	if (state->changed) {
 		can_intr_run();
 	}
-#ifdef CPUEMU_CLOCK_BUG_FIX
-    else {
-        uint64 next_clock = ((dev_clock->clock + (can_clock_fd -1)) / can_clock_fd) * can_clock_fd;
-        uint64 interval = next_clock - dev_clock->clock;
-        if (interval < dev_clock->min_intr_interval) {
-            if (interval == 0) {
-                interval = 1;
-            }
-            dev_clock->min_intr_interval = interval;
-        }
+	state->dirty = FALSE;
+	if (state->polling && state->next_poll < state->next_event) {
+		state->next_event = state->next_poll;
 	}
-#endif
-	return;
+	limit_skip(state, dev_clock);
 }
 
 static Std_ReturnType can_get_data8(MpuAddressRegionType *region, CoreIdType core_id, uint32 addr, uint8 *data)
@@ -174,6 +287,7 @@ static Std_ReturnType can_put_data8(MpuAddressRegionType *region, CoreIdType cor
 	uint32 off = (addr - region->start);
 
 	*((uint8*)(&region->data[off])) = data;
+	can_device_state()->dirty = TRUE;
 	can_register_mapping_write_data(addr, 1U);
 
 	return STD_E_OK;
@@ -182,6 +296,7 @@ static Std_ReturnType can_put_data16(MpuAddressRegionType *region, CoreIdType co
 {
 	uint32 off = (addr - region->start);
 	*((uint16*)(&region->data[off])) = data;
+	can_device_state()->dirty = TRUE;
 	can_register_mapping_write_data(addr, 2U);
 	return STD_E_OK;
 }
@@ -189,6 +304,7 @@ static Std_ReturnType can_put_data32(MpuAddressRegionType *region, CoreIdType co
 {
 	uint32 off = (addr - region->start);
 	*((uint32*)(&region->data[off])) = data;
+	can_device_state()->dirty = TRUE;
 	can_register_mapping_write_data(addr, 4U);
 	return STD_E_OK;
 }

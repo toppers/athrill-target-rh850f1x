@@ -132,7 +132,7 @@ static void print_register(const char* regname, uint32 addr, char* opt)
 	return;
 }
 
-static const char* intr_status_str[ExceptionRequestStatus_Num] = {
+static const char* const intr_status_str[ExceptionRequestStatus_Num] = {
 		"PENDING",
 		"RUNNABLE",
 		"RUNNING",
@@ -142,6 +142,7 @@ static const char* intr_status_str[ExceptionRequestStatus_Num] = {
 static void show_intr_info(void)
 {
 	ExceptionRequestEntryType *req;
+	ExceptionControllerType *intc_control = virtual_cpu.target_state.device.intc.control;
 	ExceptionRequestEntryType *curr = intc_control[0].current_exception;
 
 	printf("\n**** INTERRUPT CONTROLLER ****\n");

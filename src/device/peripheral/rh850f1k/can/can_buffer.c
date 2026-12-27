@@ -39,10 +39,8 @@
  *
  *  $Id$
  */
+#include "can_state.h"
 #include "can_buffer.h"
-
-CanRxBufferControlType can_rx_buffer_control;
-CanTxBufferControlType can_tx_buffer_control;
 
 void can_rxbuffer_init(void)
 {
@@ -53,6 +51,9 @@ Std_ReturnType can_rxbuffer_put_rxdata(CanChannelIdType cid, CanBufferIdType rxb
 {
 	uint32 flag_id = CAN_RX_BUFFER_FLAG_ID(rxbuffer_id);
 	uint32 flag_idx = CAN_RX_BUFFER_FLAG_IDX(rxbuffer_id);
+	if (rxbuffer_id >= CAN_RX_BUFFER_NUM || rxbuffer_id >= can_rx_buffer_control.rx_buffer_num) {
+		return STD_E_INVALID;
+	}
 	can_rx_buffer_control.rx_msgin_flag[flag_id] |= (1U << flag_idx);
 
 	can_rxbuffer_set_data(&can_rx_buffer_control.buf[rxbuffer_id], rxdata);
@@ -71,13 +72,6 @@ Std_ReturnType can_txbuffer_put_txdata(CanChannelIdType cid, CanBufferIdxType bu
 	can_txbuffer_set_data(&can_tx_buffer_control.buf[cid][bufno], txdata);
 	return STD_E_OK;
 }
-Std_ReturnType can_txbuffer_get_txdata(CanChannelIdType cid, CanBufferIdxType bufno, CanDataType *txdata)
-{
-
-	can_txbuffer_ref_data(&can_tx_buffer_control.buf[cid][bufno], txdata);
-	can_tx_buffer_control.buf[cid][bufno].status.sending = TRUE;
-	return STD_E_OK;
-}
 Std_ReturnType can_txbuffer_peek_txdata(CanChannelIdType cid, CanBufferIdxType bufno, CanDataType *txdata)
 {
 	if (can_tx_buffer_control.buf[cid][bufno].ctrl.req_tx == TRUE) {
@@ -87,14 +81,4 @@ Std_ReturnType can_txbuffer_peek_txdata(CanChannelIdType cid, CanBufferIdxType b
 	else {
 		return STD_E_NOENT;
 	}
-}
-Std_ReturnType can_txbuffer_notify_txdone(CanChannelIdType cid, CanBufferIdxType bufno)
-{
-	if (can_tx_buffer_control.buf[cid][bufno].ctrl.req_tx == TRUE) {
-		can_tx_buffer_control.buf[cid][bufno].status.result = CAN_TX_BUFFER_RESULT_OK;
-		can_tx_buffer_control.buf[cid][bufno].status.sending = FALSE;
-		can_tx_buffer_control.buf[cid][bufno].ctrl.req_tx = FALSE;
-	}
-
-	return STD_E_OK;
 }

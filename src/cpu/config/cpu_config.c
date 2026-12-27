@@ -55,7 +55,7 @@
 #include "target_cpu.h"
 #include "target_mpu_op.h"
 
-CpuType virtual_cpu;
+ATHRILL_CPU_DEFINITION
 
 void cpu_init(void)
 {
@@ -96,8 +96,15 @@ bool cpu_illegal_access(CoreIdType core_id)
 	}
 
 	switch (virtual_cpu.cores[core_id].core.current_code_exception.exception_type) {
+	case ExceptionId_FPP:
+	case ExceptionId_UCPOP:
+		intc_raise_exception(core_id, virtual_cpu.cores[core_id].core.current_code_exception.exception_type);
+		break;
 	case ExceptionId_PIE:
 		intc_raise_exception(core_id, ExceptionId_PIE);
+		break;
+	case ExceptionId_MAE:
+		intc_raise_exception(core_id, ExceptionId_MAE);
 		break;
 	case ExceptionId_MDP:
 		intc_raise_exception(core_id, ExceptionId_MDP);
@@ -124,9 +131,18 @@ static void private_sys_init(void)
 	return;
 }
 
+void cpu_clear_link(TargetCoreType *cpu)
+{
+	if (cpu->link_valid) {
+		cpu->link_valid = FALSE;
+		virtual_cpu.target_state.link_count--;
+	}
+}
+
 static void private_cpu_reset(TargetCoreType *cpu)
 {
 	uint32 *sysreg;
+	cpu_clear_link(cpu);
 	cpu->reg.pc = 0x00;
 	cpu->reg.r[0] = 0;
 
@@ -137,6 +153,7 @@ static void private_cpu_reset(TargetCoreType *cpu)
 		*sysreg = 0;
 	}
 	sys_get_cpu_base(&cpu->reg)->r[SYS_REG_PSW] = 0x20;
+	CPU_MCTL(cpu) = CPU_MCTL_FIXED | CPU_MCTL_MA;
 
 	sys_get_cpu_base(&cpu->reg)->r[SYS_REG_FPSR] = (1U << 17); // FS bit on
 
@@ -144,6 +161,7 @@ static void private_cpu_reset(TargetCoreType *cpu)
 	*sysreg = ( ((cpu->core_id + 1) << 16) | 0x8000 );
 
 	private_sys_init();
+	cpu->decoded_code = &cpu->uncached_code;
 	cpu->is_halt = FALSE;
 	cpu->current_code_exception.is_code_exception = FALSE;
 	cpu->current_code_exception.exception_type = ExceptionId_Num;
@@ -153,7 +171,7 @@ static void private_cpu_reset(TargetCoreType *cpu)
 void cpu_reset(CoreIdType core_id)
 {
 	private_cpu_reset(&virtual_cpu.cores[core_id].core);
-	target_mpu_init(&virtual_cpu.cores[core_id].core);
+	rh850_core_mpu_init(&virtual_cpu.cores[core_id].core);
 	virtual_cpu.cores[core_id].core.fatal_error = FALSE;
 	virtual_cpu.cores[core_id].core.current_code_exception.exception_type = ExceptionId_Num;
 	virtual_cpu.cores[core_id].core.current_code_exception.is_code_exception = FALSE;
@@ -170,29 +188,27 @@ void cpu_set_current_core(CoreIdType core_id)
 	return;
 }
 
-static Std_ReturnType cpu_supply_clock_not_cached(CoreIdType core_id, CachedOperationCodeType *cached_code, uint32 inx)
+static Std_ReturnType cpu_supply_clock_not_cached(CpuCoreType *core, CachedOperationCodeType *cached_code, uint32 inx)
 {
 	int ret;
 	Std_ReturnType err;
-	static OpDecodedCodeType	decoded_code;
 	OpDecodedCodeType		*p_decoded_code;
 	OperationCodeType optype;
 	bool permission;
 
 	if (cached_code != NULL) {
 		p_decoded_code = &cached_code->codes[inx].decoded_code;
-		virtual_cpu.cores[core_id].core.decoded_code = &cached_code->codes[inx].decoded_code;
 	}
 	else {
-		p_decoded_code = &decoded_code;
-		virtual_cpu.cores[core_id].core.decoded_code = &decoded_code;
+		p_decoded_code = &core->core.uncached_code;
 	}
+	core->core.decoded_code = p_decoded_code;
 	/*
 	 * 命令取得する
 	 */
-	err = bus_get_pointer(core_id,
-			virtual_cpu.cores[core_id].core.reg.pc,
-				(uint8**)&(virtual_cpu.cores[core_id].core.current_code));
+	err = bus_get_pointer(core->core.core_id,
+			core->core.reg.pc,
+				(uint8**)&(core->core.current_code));
 	if (err != STD_E_OK) {
 		return err;
 	}
@@ -200,23 +216,23 @@ static Std_ReturnType cpu_supply_clock_not_cached(CoreIdType core_id, CachedOper
 	/*
 	 * デコード
 	 */
-	ret = op_parse(virtual_cpu.cores[core_id].core.current_code,
+	ret = op_parse(core->core.current_code,
 			p_decoded_code, &optype);
 	if (ret < 0) {
 		printf("Decode Error\n");
 		return STD_E_DECODE;
 	}
 
-	permission = cpu_has_permission(core_id,
+	permission = cpu_has_permission(core->core.core_id,
 			READONLY_MEMORY,
 			CpuMemoryAccess_EXEC,
-			virtual_cpu.cores[core_id].core.reg.pc,
+			core->core.reg.pc,
 			OpFormatSize[p_decoded_code->type_id]);
 	if (permission == FALSE) {
-		if (virtual_cpu.cores[core_id].core.mpu.excption_error_info.is_error_occurred) {
-			virtual_cpu.cores[core_id].core.mpu.excption_error_info.op_codeid = optype.code_id;
-			virtual_cpu.cores[core_id].core.current_code_exception.is_code_exception = TRUE;
-			virtual_cpu.cores[core_id].core.current_code_exception.exception_type = ExceptionId_MIP;
+		if (core->core.mpu.excption_error_info.is_error_occurred) {
+			core->core.mpu.excption_error_info.op_codeid = optype.code_id;
+			core->core.current_code_exception.is_code_exception = TRUE;
+			core->core.current_code_exception.exception_type = ExceptionId_MIP;
 			return -1;
 		}
 		return STD_E_SEGV;
@@ -225,34 +241,37 @@ static Std_ReturnType cpu_supply_clock_not_cached(CoreIdType core_id, CachedOper
 	if (op_exec_table[optype.code_id].exec == NULL) {
 		printf("Not supported code(%d fmt=%d) Error code[0]=0x%x code[1]=0x%x type_id=0x%x\n",
 				optype.code_id, optype.format_id,
-				virtual_cpu.cores[core_id].core.current_code[0],
-				virtual_cpu.cores[core_id].core.current_code[1],
-				virtual_cpu.cores[core_id].core.decoded_code->type_id);
+				core->core.current_code[0],
+				core->core.current_code[1],
+				core->core.decoded_code->type_id);
 		return STD_E_EXEC;
 	}
 
 	/*
 	 * 命令実行
 	 */
-	virtual_cpu.cores[core_id].core.real_elaps = (uint32)op_exec_table[optype.code_id].clocks;
-	ret = op_exec_table[optype.code_id].exec(&virtual_cpu.cores[core_id].core);
+	core->core.real_elaps = (uint32)op_exec_table[optype.code_id].clocks;
+	ret = op_exec_table[optype.code_id].exec(&core->core);
 
-	if (virtual_cpu.cores[core_id].core.mpu.excption_error_info.is_error_occurred) {
-		virtual_cpu.cores[core_id].core.mpu.excption_error_info.op_codeid = optype.code_id;
-		virtual_cpu.cores[core_id].core.current_code_exception.is_code_exception = TRUE;
-		virtual_cpu.cores[core_id].core.current_code_exception.exception_type = ExceptionId_MDP;
+	if (core->core.mpu.excption_error_info.is_error_occurred) {
+		core->core.mpu.excption_error_info.op_codeid = optype.code_id;
+		core->core.current_code_exception.is_code_exception = TRUE;
+		core->core.current_code_exception.exception_type = ExceptionId_MDP;
 		return -1;
 	}
 
+	if (core->core.current_code_exception.is_code_exception) {
+		return -1;
+	}
 	if (ret < 0) {
 		printf("Exec Error code[0]=0x%x code[1]=0x%x type_id=0x%x code_id=%u\n",
-				virtual_cpu.cores[core_id].core.current_code[0],
-				virtual_cpu.cores[core_id].core.current_code[1],
-				virtual_cpu.cores[core_id].core.decoded_code->type_id,
+				core->core.current_code[0],
+				core->core.current_code[1],
+				core->core.decoded_code->type_id,
 				optype.code_id);
 		return STD_E_EXEC;
 	}
-	virtual_cpu.cores[core_id].elaps += (uint64)virtual_cpu.cores[core_id].core.real_elaps;
+	core->elaps += (uint64)core->core.real_elaps;
 
 	if (cached_code != NULL) {
 		cached_code->codes[inx].code_id = optype.code_id;
@@ -261,80 +280,89 @@ static Std_ReturnType cpu_supply_clock_not_cached(CoreIdType core_id, CachedOper
 	return STD_E_OK;
 }
 
-Std_ReturnType cpu_supply_clock(CoreIdType core_id)
+Std_ReturnType cpu_supply_clock_for(CpuType *cpu, CoreIdType core_id)
 {
+	CpuCoreType *core = &cpu->cores[core_id];
 	int ret;
 	Std_ReturnType err;
 	uint32 inx = 0U;
 	CachedOperationCodeType *cached_code;
 
-	if (virtual_cpu.cores[core_id].core.fatal_error) {
+	if (core->core.fatal_error) {
 		return STD_E_INVALID;
 	}
 
-	if (virtual_cpu.cores[core_id].core.is_halt == TRUE) {
+	if (core->core.is_halt == TRUE) {
 		return STD_E_OK;
 	}
-	virtual_cpu.cores[core_id].core.reg.r[0] = 0U;
+	core->core.reg.r[0] = 0U;
 
-	cached_code = virtual_cpu_get_cached_code(virtual_cpu.cores[core_id].core.reg.pc);
+	cached_code = virtual_cpu_get_cached_code(core->core.reg.pc);
 	if (cached_code != NULL) {
-		inx = virtual_cpu.cores[core_id].core.reg.pc - cached_code->code_start_addr;
+		inx = core->core.reg.pc - cached_code->code_start_addr;
 	}
 	if ((cached_code == NULL) || (cached_code->codes[inx].op_exec == NULL)) {
-		err = cpu_supply_clock_not_cached(core_id, cached_code, inx);
+		err = cpu_supply_clock_not_cached(core, cached_code, inx);
 		if (err != STD_E_OK) {
 			return err;
 		}
-		virtual_cpu.cores[core_id].core.reg.r[0] = 0U;
+		core->core.reg.r[0] = 0U;
 	}
 	else {
 		OpCodeId code_id = cached_code->codes[inx].code_id;
 #ifdef CONFIG_STAT_PERF
 		PROFSTAT_START(&op_exec_stat_table[code_id]);
 #endif /* CONFIG_STAT_PERF */
-		virtual_cpu.cores[core_id].core.decoded_code = &cached_code->codes[inx].decoded_code;
+		core->core.decoded_code = &cached_code->codes[inx].decoded_code;
 #ifndef DISABLE_MEMPROTECT
 		bool permission;
 		permission = cpu_has_permission(core_id,
 				READONLY_MEMORY,
 				CpuMemoryAccess_EXEC,
-				virtual_cpu.cores[core_id].core.reg.pc,
+				core->core.reg.pc,
 				OpFormatSize[cached_code->codes[inx].decoded_code.type_id]);
 		if (permission == FALSE) {
-			if (virtual_cpu.cores[core_id].core.mpu.excption_error_info.is_error_occurred) {
-				virtual_cpu.cores[core_id].core.mpu.excption_error_info.op_codeid = code_id;
-				virtual_cpu.cores[core_id].core.current_code_exception.is_code_exception = TRUE;
-				virtual_cpu.cores[core_id].core.current_code_exception.exception_type = ExceptionId_MIP;
+			if (core->core.mpu.excption_error_info.is_error_occurred) {
+				core->core.mpu.excption_error_info.op_codeid = code_id;
+				core->core.current_code_exception.is_code_exception = TRUE;
+				core->core.current_code_exception.exception_type = ExceptionId_MIP;
 				return -1;
 			}
 			return STD_E_SEGV;
 		}
 #endif /* DISABLE_MEMPROTECT */
-		virtual_cpu.cores[core_id].core.real_elaps = (uint32)op_exec_table[code_id].clocks;
-		ret = cached_code->codes[inx].op_exec(&virtual_cpu.cores[core_id].core);
+		core->core.real_elaps = (uint32)op_exec_table[code_id].clocks;
+		ret = cached_code->codes[inx].op_exec(&core->core);
 #ifdef CONFIG_STAT_PERF
 		PROFSTAT_END(&op_exec_stat_table[code_id]);
 #endif /* CONFIG_STAT_PERF */
 
-		if (virtual_cpu.cores[core_id].core.mpu.excption_error_info.is_error_occurred) {
-			virtual_cpu.cores[core_id].core.mpu.excption_error_info.op_codeid = code_id;
-			virtual_cpu.cores[core_id].core.current_code_exception.is_code_exception = TRUE;
-			virtual_cpu.cores[core_id].core.current_code_exception.exception_type = ExceptionId_MDP;
+		if (core->core.mpu.excption_error_info.is_error_occurred) {
+			core->core.mpu.excption_error_info.op_codeid = code_id;
+			core->core.current_code_exception.is_code_exception = TRUE;
+			core->core.current_code_exception.exception_type = ExceptionId_MDP;
 			return -1;
 		}
 
+		if (core->core.current_code_exception.is_code_exception) {
+			return -1;
+		}
 		if (ret < 0) {
 			printf("Exec Error code[0]=0x%x code[1]=0x%x type_id=0x%x\n",
-					virtual_cpu.cores[core_id].core.current_code[0],
-					virtual_cpu.cores[core_id].core.current_code[1],
-					virtual_cpu.cores[core_id].core.decoded_code->type_id);
+					core->core.current_code[0],
+					core->core.current_code[1],
+					core->core.decoded_code->type_id);
 			return STD_E_EXEC;
 		}
-		virtual_cpu.cores[core_id].elaps += (uint64)virtual_cpu.cores[core_id].core.real_elaps;
-		virtual_cpu.cores[core_id].core.reg.r[0] = 0U;
+		core->elaps += (uint64)core->core.real_elaps;
+		core->core.reg.r[0] = 0U;
 	}
 	return STD_E_OK;
+}
+
+Std_ReturnType cpu_supply_clock(CoreIdType core_id)
+{
+	return cpu_supply_clock_for(&virtual_cpu, core_id);
 }
 
 void cpu_illegal_opcode_trap(CoreIdType core_id)
@@ -343,6 +371,7 @@ void cpu_illegal_opcode_trap(CoreIdType core_id)
 	uint32 ecr;
 
 	eicc = 0x60;
+	cpu_clear_link(&virtual_cpu.cores[core_id].core);
 	sys_get_cpu_base(&virtual_cpu.cores[core_id].core.reg)->r[SYS_REG_EIPC] = virtual_cpu.cores[core_id].core.reg.pc - 4;
 	sys_get_cpu_base(&virtual_cpu.cores[core_id].core.reg)->r[SYS_REG_EIPSW] = sys_get_cpu_base(&virtual_cpu.cores[core_id].core.reg)->r[SYS_REG_PSW];
 
@@ -362,7 +391,7 @@ void cpu_illegal_opcode_trap(CoreIdType core_id)
 static Std_ReturnType cpu_get_data32(MpuAddressRegionType *region, CoreIdType core_id, uint32 addr, uint32 *data);
 static Std_ReturnType cpu_put_data32(MpuAddressRegionType *region, CoreIdType core_id, uint32 addr, uint32 data);
 
-MpuAddressRegionOperationType cpu_register_operation = {
+const MpuAddressRegionOperationType cpu_register_operation = {
 		.get_data8 = NULL,
 		.get_data16 = NULL,
 		.get_data32 = cpu_get_data32,

@@ -9,6 +9,18 @@ get_filename_component(ATHRILL_SOURCE_DIR "${ATHRILL_SOURCE_DIR}" ABSOLUTE BASE_
 if(NOT EXISTS "${ATHRILL_SOURCE_DIR}/cmake/AthrillCore.cmake")
     message(FATAL_ERROR "Athrill core not found at ${ATHRILL_SOURCE_DIR}; set ATHRILL_SOURCE_DIR to the sibling core checkout")
 endif()
+# This target keeps its state in CpuType and may use the device bus. Look at
+# the source, since core v3.1.0 has neither and master has the same version.
+set(_rh850_core_state)
+if(EXISTS "${ATHRILL_SOURCE_DIR}/src/cpu/cpu.h")
+    file(STRINGS "${ATHRILL_SOURCE_DIR}/src/cpu/cpu.h" _rh850_core_state REGEX "TargetCpuStateType[ \t]+target_state")
+endif()
+if(NOT _rh850_core_state OR NOT EXISTS "${ATHRILL_SOURCE_DIR}/src/inc/athrill_device_bus.h")
+    message(FATAL_ERROR
+        "The Athrill core at ${ATHRILL_SOURCE_DIR} is too old for this target. "
+        "It needs the toppers/athrill master of 2026-12-27 (94b7bc86) or later; v3.1.0 is too old.")
+endif()
+unset(_rh850_core_state)
 set(_rh850_gdb_rsp_api "${ATHRILL_SOURCE_DIR}/src/debugger/rsp/gdb_rsp_target.h")
 if(WIN32 OR NOT UNIX)
     set(_rh850_gdb_rsp_default OFF)
@@ -37,45 +49,26 @@ if(NOT ATHRILL_ENABLE_GDB_RSP)
         message(STATUS "GDB RSP disabled by default: the selected Athrill core has no GDB RSP target adapter")
     endif()
 endif()
+set(ATHRILL_TARGET_HAS_INITIAL_MPU_MAP ON)
+set(ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE ON)
+set(ATHRILL_TARGET_HAS_CONSOLE_INPUT ON)
 include("${ATHRILL_SOURCE_DIR}/cmake/AthrillCore.cmake")
 
-# Athrill core version check.  The core does not export its version to CMake
-# yet, so read ATHRILL_CORE_VERSION from its entry source unless
-# AthrillCore.cmake already defines it.
-set(RH850_MIN_ATHRILL_CORE_VERSION "3.0.0"
-    CACHE STRING "Oldest Athrill core version this target is tested with")
-if(NOT DEFINED ATHRILL_CORE_VERSION)
-    foreach(_athrill_entry "${ATHRILL_SRC_DIR}/main/main.cpp" "${ATHRILL_SRC_DIR}/main/main.c")
-        if(EXISTS "${_athrill_entry}")
-            file(STRINGS "${_athrill_entry}" _athrill_version_line
-                REGEX "^#define[ \t]+ATHRILL_CORE_VERSION[ \t]+\"[0-9.]+\"")
-            if(_athrill_version_line)
-                string(REGEX REPLACE ".*\"([0-9.]+)\".*" "\\1"
-                    ATHRILL_CORE_VERSION "${_athrill_version_line}")
-                break()
-            endif()
-        endif()
-    endforeach()
-endif()
-if(NOT ATHRILL_CORE_VERSION)
-    message(WARNING "Athrill core version not found in ${ATHRILL_SOURCE_DIR}")
-elseif(ATHRILL_CORE_VERSION VERSION_LESS RH850_MIN_ATHRILL_CORE_VERSION)
-    message(WARNING
-        "Athrill core ${ATHRILL_CORE_VERSION} at ${ATHRILL_SOURCE_DIR} is older than "
-        "${RH850_MIN_ATHRILL_CORE_VERSION}, the oldest version this target is tested with.")
-endif()
-# The cpp-branch API this target builds on (C++ entry point, address width).
-if(NOT DEFINED ATHRILL_MAIN_ENTRY_SOURCE OR NOT DEFINED ATHRILL_ADDRESS_WIDTH)
-    message(FATAL_ERROR
-        "The Athrill core at ${ATHRILL_SOURCE_DIR} lacks the cpp-branch CMake API "
-        "(ATHRILL_MAIN_ENTRY_SOURCE, ATHRILL_ADDRESS_WIDTH). "
-        "Check out toppers/athrill branch cpp there.")
-endif()
+# The version is only shown; the check above decides.
+file(STRINGS "${ATHRILL_SRC_DIR}/inc/athrill_version.h" ATHRILL_CORE_VERSION
+    REGEX "^#define[ \t]+ATHRILL_CORE_VERSION[ \t]+\"[0-9.]+\"")
+string(REGEX REPLACE ".*\"([0-9.]+)\".*" "\\1" ATHRILL_CORE_VERSION "${ATHRILL_CORE_VERSION}")
 set(ATHRILL_TARGET_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
 option(ATHRILL_ENABLE_EXDEV "Enable external device loading" ON)
 option(ATHRILL_ENABLE_MROS "Build the legacy mROS integration" ON)
 option(ATHRILL_ENABLE_VDEV "Enable the legacy VDEV implementation" OFF)
+option(RH850_ENABLE_DEVICE_BUS_CAN "Enable CAN over the Athrill device bus" OFF)
+set(ATHRILL_DEVICE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../athrill-device" CACHE PATH "athrill-device checkout")
+get_filename_component(ATHRILL_DEVICE_DIR "${ATHRILL_DEVICE_DIR}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+if(RH850_ENABLE_DEVICE_BUS_CAN AND NOT EXISTS "${ATHRILL_DEVICE_DIR}/src/can_frame.c")
+    message(FATAL_ERROR "RH850_ENABLE_DEVICE_BUS_CAN requires ATHRILL_DEVICE_DIR with src/can_frame.c")
+endif()
 option(RH850_ENABLE_HAKO_CAN "Enable Hakoniwa CAN PDU transport" OFF)
 set(HAKONIWA_PDU_REGISTRY_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../hakoniwa-pdu-registry" CACHE PATH "Hakoniwa PDU registry checkout")
 get_filename_component(HAKONIWA_PDU_REGISTRY_DIR "${HAKONIWA_PDU_REGISTRY_DIR}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -100,7 +93,9 @@ if(ATHRILL_ENABLE_EXDEV)
     target_compile_definitions(rh850_build_config INTERFACE EXDEV_ENABLE)
 endif()
 target_compile_options(rh850_build_config INTERFACE $<$<COMPILE_LANGUAGE:C>:-fwrapv>)
-target_include_directories(rh850_build_config INTERFACE "${ATHRILL_SRC_DIR}")
+target_include_directories(rh850_build_config INTERFACE "${ATHRILL_SRC_DIR}" "${ATHRILL_TARGET_SOURCE_DIR}"
+    "${ATHRILL_TARGET_SOURCE_DIR}/cpu" "${ATHRILL_TARGET_SOURCE_DIR}/cpu/config"
+    "${ATHRILL_SRC_DIR}/device/peripheral/target")
 
 add_library(athrill_host_platform INTERFACE)
 target_link_libraries(athrill_host_platform INTERFACE Threads::Threads m ${CMAKE_DL_LIBS})
@@ -122,9 +117,15 @@ target_include_directories(athrill_cui PRIVATE "${ATHRILL_SRC_DIR}/lib/dwarf" "$
 athrill_rh850_configure_target(athrill_cui)
 
 add_library(athrill_rh850_cpu STATIC
+    ${ATHRILL_TARGET_SOURCE_DIR}/cpu/cpu_exec/soft_float.c
     ${ATHRILL_TARGET_SOURCE_DIR}/cpu/cpu_dec/op_dec.c ${ATHRILL_TARGET_SOURCE_DIR}/cpu/cpu_dec/op_parse.c ${ATHRILL_TARGET_SOURCE_DIR}/cpu/cpu_dec/op_parse_private.c
     ${ATHRILL_TARGET_SOURCE_DIR}/cpu/cpu_exec/op_exec.c ${ATHRILL_TARGET_SOURCE_DIR}/cpu/cpu_exec/op_exec_bit.c ${ATHRILL_TARGET_SOURCE_DIR}/cpu/cpu_exec/op_exec_branch.c ${ATHRILL_TARGET_SOURCE_DIR}/cpu/cpu_exec/op_exec_branch_rh850.c ${ATHRILL_TARGET_SOURCE_DIR}/cpu/cpu_exec/op_exec_dbg.c ${ATHRILL_TARGET_SOURCE_DIR}/cpu/cpu_exec/op_exec_div.c ${ATHRILL_TARGET_SOURCE_DIR}/cpu/cpu_exec/op_exec_logic.c ${ATHRILL_TARGET_SOURCE_DIR}/cpu/cpu_exec/op_exec_arithm.c ${ATHRILL_TARGET_SOURCE_DIR}/cpu/cpu_exec/op_exec_arithm_rh850.c ${ATHRILL_TARGET_SOURCE_DIR}/cpu/cpu_exec/op_exec_store.c ${ATHRILL_TARGET_SOURCE_DIR}/cpu/cpu_exec/op_exec_store_rh850.c ${ATHRILL_TARGET_SOURCE_DIR}/cpu/cpu_exec/op_exec_load.c ${ATHRILL_TARGET_SOURCE_DIR}/cpu/cpu_exec/op_exec_load_rh850.c ${ATHRILL_TARGET_SOURCE_DIR}/cpu/cpu_exec/op_exec_spec.c ${ATHRILL_TARGET_SOURCE_DIR}/cpu/cpu_exec/op_exec_spec_rh850.c ${ATHRILL_TARGET_SOURCE_DIR}/cpu/cpu_exec/op_exec_fpu.c ${ATHRILL_TARGET_SOURCE_DIR}/cpu/cpu_exec/op_exec_sat.c
     ${ATHRILL_TARGET_SOURCE_DIR}/cpu/config/cpu_config.c ${ATHRILL_SRC_DIR}/lib/dbg_log.c ${ATHRILL_TARGET_SOURCE_DIR}/cpu/mpu/target/target_mpu_common.c ${ATHRILL_TARGET_SOURCE_DIR}/cpu/mpu/target/rh850f1k/target_mpu_mei.c ${ATHRILL_TARGET_SOURCE_DIR}/cpu/mpu/target/rh850f1k/target_mpu.c)
+if(ATHRILL_ENABLE_JIT)
+    file(GLOB _rh850_jit_sources CONFIGURE_DEPENDS "${ATHRILL_TARGET_SOURCE_DIR}/cpu/jit/*.c")
+    target_sources(athrill_rh850_cpu PRIVATE ${ATHRILL_JIT_SOURCES} ${_rh850_jit_sources})
+    target_include_directories(athrill_rh850_cpu PRIVATE "${ATHRILL_TARGET_SOURCE_DIR}/cpu/jit")
+endif()
 target_include_directories(athrill_rh850_cpu PRIVATE "${ATHRILL_SRC_DIR}/cpu" "${ATHRILL_SRC_DIR}/bus" "${ATHRILL_SRC_DIR}/device/mpu" "${ATHRILL_TARGET_SOURCE_DIR}/cpu" "${ATHRILL_TARGET_SOURCE_DIR}/cpu/config" "${ATHRILL_TARGET_SOURCE_DIR}/cpu/cpu_exec" "${ATHRILL_TARGET_SOURCE_DIR}/cpu/cpu_dec" "${ATHRILL_TARGET_SOURCE_DIR}/cpu/mpu/target" "${ATHRILL_TARGET_SOURCE_DIR}/cpu/mpu/target/rh850f1k" "${ATHRILL_TARGET_SOURCE_DIR}/cpu/cpu_common" "${ATHRILL_TARGET_SOURCE_DIR}/device")
 athrill_rh850_configure_target(athrill_rh850_cpu)
 
@@ -141,7 +142,15 @@ add_library(athrill_rh850_device STATIC ${_device_sources})
 target_include_directories(athrill_rh850_device PRIVATE "${ATHRILL_SRC_DIR}/cpu" "${ATHRILL_SRC_DIR}/device/mpu" "${ATHRILL_SRC_DIR}/debugger/executor" "${ATHRILL_SRC_DIR}/device/peripheral/target" "${ATHRILL_SRC_DIR}/device/peripheral/mros-dev/mros-athrill/api" "${ATHRILL_SRC_DIR}/device/peripheral/mros-dev/mros-athrill/device" "${ATHRILL_SRC_DIR}/device/peripheral/mros-dev/mros-athrill/target/os" "${ATHRILL_SRC_DIR}/device/peripheral/mros-dev/mros-src/os/target/os_asp" "${ATHRILL_SRC_DIR}/device/peripheral/serial/fifo" "${ATHRILL_APL_DIR}/include" "${ATHRILL_TARGET_SOURCE_DIR}/cpu" "${ATHRILL_TARGET_SOURCE_DIR}/cpu/config" "${ATHRILL_TARGET_SOURCE_DIR}/cpu/mpu/target" "${ATHRILL_TARGET_SOURCE_DIR}/device" "${ATHRILL_TARGET_SOURCE_DIR}/device/intc" "${ATHRILL_TARGET_SOURCE_DIR}/device/intc/rh850f1k" "${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral" "${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/inc" "${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k")
 athrill_rh850_configure_target(athrill_rh850_device)
 
-set(_can_sources ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/can.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/can_tx.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/can_rx.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/can_buffer.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/can_fifo.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/can_mode_global.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/can_mode_channel.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/mapping/can_register_mapping.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/mapping/can_register_mapping_io_table.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/mapping/can_register_mapping_io_rx_rule.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/mapping/can_register_mapping_io_rx_fifo.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/mapping/can_register_mapping_io_rx_buffer.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/mapping/can_register_mapping_io_global.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/mapping/can_register_mapping_io_channel.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/mapping/can_register_mapping_io_fifo_status.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/mapping/can_register_mapping_io_tx_buffer.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/mapping/can_register_mapping_io_txrx_fifo.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/mapping/can_register_mapping_io_tx_buffer_status.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/mapping/can_register_memory.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/can_interrupt.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/can_tx_queue.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/can_tx_history.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/mapping/can_register_mapping_io_tx_queue.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/mapping/can_register_mapping_io_tx_history.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/canbus/can_bus_impl_ros.c)
+set(_can_sources ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/can.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/can_tx.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/can_rx.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/can_buffer.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/can_fifo.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/can_mode_global.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/can_mode_channel.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/mapping/can_register_mapping.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/mapping/can_register_mapping_io_table.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/mapping/can_register_mapping_io_rx_rule.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/mapping/can_register_mapping_io_rx_fifo.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/mapping/can_register_mapping_io_rx_buffer.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/mapping/can_register_mapping_io_global.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/mapping/can_register_mapping_io_channel.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/mapping/can_register_mapping_io_fifo_status.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/mapping/can_register_mapping_io_tx_buffer.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/mapping/can_register_mapping_io_txrx_fifo.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/mapping/can_register_mapping_io_tx_buffer_status.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/mapping/can_register_memory.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/can_interrupt.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/can_tx_queue.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/can_tx_history.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/mapping/can_register_mapping_io_tx_queue.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/mapping/can_register_mapping_io_tx_history.c ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/can_state.c)
+set(_can_dir "${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can")
+if(ATHRILL_ENABLE_MROS)
+    list(APPEND _can_sources "${_can_dir}/canbus/can_bus_impl_ros.c")
+endif()
+if(RH850_ENABLE_DEVICE_BUS_CAN)
+    list(APPEND _can_sources "${_can_dir}/canbus/can_bus_impl_device_bus.c"
+        "${ATHRILL_DEVICE_DIR}/src/can_frame.c")
+endif()
 if(RH850_ENABLE_HAKO_CAN)
     list(APPEND _can_sources ${ATHRILL_TARGET_SOURCE_DIR}/device/peripheral/rh850f1k/can/canbus/can_bus_impl_hako.c)
 endif()
@@ -153,6 +162,14 @@ if(RH850_ENABLE_HAKO_CAN)
     target_link_libraries(athrill_rh850_can PUBLIC ${ATHRILL_HAKONIWA_LIBRARIES})
 endif()
 athrill_rh850_configure_target(athrill_rh850_can)
+if(ATHRILL_ENABLE_MROS)
+    target_compile_definitions(athrill_rh850_can PRIVATE RH850_ENABLE_MROS_CAN)
+endif()
+if(RH850_ENABLE_DEVICE_BUS_CAN)
+    target_compile_definitions(athrill_rh850_can PRIVATE RH850_ENABLE_DEVICE_BUS_CAN)
+    target_compile_definitions(athrill_rh850_device PRIVATE RH850_ENABLE_DEVICE_BUS_CAN)
+    target_include_directories(athrill_rh850_can PRIVATE "${ATHRILL_DEVICE_DIR}/include")
+endif()
 
 add_library(athrill_bus STATIC ${ATHRILL_BUS_SOURCES})
 target_include_directories(athrill_bus PRIVATE "${ATHRILL_SRC_DIR}/device/mpu")
@@ -193,20 +210,89 @@ set(_athrill_static_libraries
     athrill_bus athrill_loader athrill_mpu athrill_std ${_optional_libraries})
 if(NOT APPLE AND NOT WIN32)
     list(JOIN _athrill_static_libraries "," _athrill_link_group)
-    target_link_libraries(athrill3 PRIVATE "$<LINK_GROUP:RESCAN,${_athrill_link_group}>")
+    set(_athrill_link "$<LINK_GROUP:RESCAN,${_athrill_link_group}>")
 else()
-    target_link_libraries(athrill3 PRIVATE ${_athrill_static_libraries})
+    set(_athrill_link ${_athrill_static_libraries})
 endif()
+target_link_libraries(athrill3 PRIVATE ${_athrill_link})
 if(ATHRILL_HAKONIWA_RPATH)
     set_target_properties(athrill3 PROPERTIES BUILD_RPATH "${ATHRILL_HAKONIWA_RPATH}" INSTALL_RPATH "${ATHRILL_HAKONIWA_RPATH}")
 endif()
 install(TARGETS athrill3 RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 
+if(ATHRILL_BUILD_CPU_MODULE)
+    athrill_add_cpu_module(athrill-cpu-rh850f1x ${_athrill_static_libraries})
+    athrill_rh850_configure_target(athrill-cpu-rh850f1x)
+    target_include_directories(athrill-cpu-rh850f1x PRIVATE
+        $<TARGET_PROPERTY:athrill3,INCLUDE_DIRECTORIES>)
+endif()
+
 if(BUILD_TESTING)
+    # The instruction tests use the default machine directly.
+    if(NOT ATHRILL_ENABLE_MULTI_INSTANCE)
+        add_executable(rh850-device-events test/device_events_test.cpp)
+        athrill_rh850_configure_target(rh850-device-events)
+        target_include_directories(rh850-device-events PRIVATE
+            $<TARGET_PROPERTY:athrill3,INCLUDE_DIRECTORIES>
+            $<TARGET_PROPERTY:athrill_rh850_device,INCLUDE_DIRECTORIES>)
+        target_link_libraries(rh850-device-events PRIVATE ${_athrill_link})
+        add_test(NAME rh850-device-events COMMAND rh850-device-events)
+        add_executable(rh850-insn test/insn/runner.c)
+        add_executable(rh850-link-test test/insn/link_test.c)
+        add_executable(rh850-exception-test test/insn/exception_test.c)
+        foreach(target_name IN ITEMS rh850-insn rh850-link-test rh850-exception-test)
+            target_include_directories(${target_name} PRIVATE
+                $<TARGET_PROPERTY:athrill_rh850_cpu,INCLUDE_DIRECTORIES>
+                "${ATHRILL_TARGET_SOURCE_DIR}/device/intc" "${ATHRILL_TARGET_SOURCE_DIR}/device/intc/rh850f1k")
+            athrill_rh850_configure_target(${target_name})
+            target_link_libraries(${target_name} PRIVATE ${_athrill_link})
+        endforeach()
+        add_test(NAME rh850-link COMMAND rh850-link-test)
+        add_test(NAME rh850-exception COMMAND rh850-exception-test)
+        add_test(NAME rh850-insn COMMAND rh850-insn
+            "${CMAKE_CURRENT_SOURCE_DIR}/test/insn/cases.txt"
+            "${CMAKE_CURRENT_SOURCE_DIR}/test/insn/known.txt")
+        set_tests_properties(rh850-insn PROPERTIES TIMEOUT 30)
+        add_executable(rh850-float-test test/insn/float_test.c)
+        add_executable(rh850-float-host EXCLUDE_FROM_ALL test/insn/float_host.c)
+        foreach(_float_target rh850-float-test rh850-float-host)
+            target_include_directories(${_float_target} PRIVATE
+                $<TARGET_PROPERTY:athrill_rh850_cpu,INCLUDE_DIRECTORIES>)
+            athrill_rh850_configure_target(${_float_target})
+            target_link_libraries(${_float_target} PRIVATE ${_athrill_link})
+        endforeach()
+        if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
+            target_compile_options(rh850-float-host PRIVATE -frounding-math)
+        elseif(MSVC)
+            target_compile_options(rh850-float-host PRIVATE /fp:strict)
+        endif()
+        add_test(NAME rh850-float-test COMMAND rh850-float-test)
+    endif()
+    if(RH850_ENABLE_DEVICE_BUS_CAN)
+        set(RH850_CAN_TEST_BUS_DIR "${ATHRILL_DEVICE_DIR}/src/bus"
+            CACHE PATH "Directory containing the device bus sources for CAN tests")
+        if(EXISTS "${RH850_CAN_TEST_BUS_DIR}/device_bus.cpp")
+            find_path(CAN_YAML_INCLUDE_DIR yaml.h REQUIRED)
+            find_library(CAN_YAML_LIBRARY yaml REQUIRED)
+            set(_can_test_sources ${_can_sources})
+            list(FILTER _can_test_sources EXCLUDE REGEX "can_bus_impl_(ros|hako)\\.c$")
+            add_executable(rh850-can-test test/can/test_can.c ${_can_test_sources}
+                "${RH850_CAN_TEST_BUS_DIR}/device_bus.cpp"
+                "${RH850_CAN_TEST_BUS_DIR}/bus_config.cpp")
+            athrill_rh850_configure_target(rh850-can-test)
+            target_compile_features(rh850-can-test PRIVATE cxx_std_17)
+            target_include_directories(rh850-can-test PRIVATE
+                "$<TARGET_PROPERTY:athrill_rh850_can,INCLUDE_DIRECTORIES>"
+                "${CAN_YAML_INCLUDE_DIR}")
+            target_compile_definitions(rh850-can-test PRIVATE ATHRILL_ENABLE_MULTI_INSTANCE RH850_ENABLE_DEVICE_BUS_CAN)
+            target_link_libraries(rh850-can-test PRIVATE "${CAN_YAML_LIBRARY}")
+            add_test(NAME rh850-can COMMAND rh850-can-test "${CMAKE_CURRENT_SOURCE_DIR}/test/can/bus.yaml")
+        endif()
+    endif()
     add_test(NAME athrill3-usage COMMAND athrill3)
     set_tests_properties(athrill3-usage PROPERTIES PASS_REGULAR_EXPRESSION "ARCH:rh850f1x")
     add_executable(symbol_lookup_test "${ATHRILL_SOURCE_DIR}/test/symbol_lookup_test.c")
-    target_include_directories(symbol_lookup_test PRIVATE "${ATHRILL_TARGET_SOURCE_DIR}/cpu/config")
+    target_include_directories(symbol_lookup_test PRIVATE "${ATHRILL_SRC_DIR}" "${ATHRILL_TARGET_SOURCE_DIR}/cpu" "${ATHRILL_TARGET_SOURCE_DIR}" "${ATHRILL_TARGET_SOURCE_DIR}/cpu/config")
     athrill_apply_common_settings(symbol_lookup_test)
     target_link_libraries(symbol_lookup_test PRIVATE athrill_loader)
     add_test(NAME athrill-symbol-lookup COMMAND symbol_lookup_test)
@@ -216,7 +302,48 @@ if(BUILD_TESTING)
     add_test(NAME athrill-argument-parser COMMAND athrill-argument-parser-test)
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_FOUND)
+        add_test(NAME rh850-inventory COMMAND Python3::Interpreter
+            "${CMAKE_CURRENT_SOURCE_DIR}/test/insn/instructions.py")
         add_test(NAME athrill-hako-build-driver COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/test/test_hako.py")
+    endif()
+    if(Python3_FOUND)
+        set(_machine_test Python3::Interpreter -B "${CMAKE_CURRENT_SOURCE_DIR}/test/machines.py"
+            $<TARGET_FILE:athrill3> "${CMAKE_CURRENT_SOURCE_DIR}/params/rh850f1k/atk2-sc1/memory.txt")
+        add_test(NAME rh850-process COMMAND ${_machine_test} process)
+        if(ATHRILL_ENABLE_MULTI_INSTANCE)
+            set(RH850_REFERENCE_DIR "" CACHE PATH "Optional RH850 reference programs")
+            set(RH850_STM32_DIR "" CACHE PATH "STM32 checkout for the mixed machine test")
+            set(RH850_STM32_MODULE "" CACHE FILEPATH "STM32 CPU module for the mixed machine test")
+            set(RH850_TIME_CHECK "" CACHE FILEPATH "Core test/machines time checker module")
+            set(_module_arg)
+            if(ATHRILL_BUILD_CPU_MODULE)
+                set(_module_arg --module $<TARGET_FILE:athrill-cpu-rh850f1x>)
+            endif()
+            add_test(NAME rh850-machines COMMAND ${_machine_test} pair ${_module_arg})
+            add_test(NAME rh850-machine-refusals COMMAND ${_machine_test} refusals)
+            if(UNIX)
+                add_executable(rh850-console-test test/console.cpp)
+                athrill_rh850_configure_target(rh850-console-test)
+                target_include_directories(rh850-console-test PRIVATE $<TARGET_PROPERTY:athrill3,INCLUDE_DIRECTORIES>)
+                target_link_libraries(rh850-console-test PRIVATE ${_athrill_link})
+                add_test(NAME rh850-console COMMAND ${_machine_test} console
+                    --endpoint $<TARGET_FILE:rh850-console-test>)
+                set_tests_properties(rh850-console PROPERTIES TIMEOUT 30)
+            endif()
+            if(RH850_REFERENCE_DIR)
+                add_test(NAME rh850-reference-machines COMMAND ${_machine_test} references
+                    --reference "${RH850_REFERENCE_DIR}")
+            endif()
+            if(RH850_STM32_DIR AND RH850_STM32_MODULE)
+                set(_time_arg)
+                if(RH850_TIME_CHECK)
+                    set(_time_arg --time-check "${RH850_TIME_CHECK}")
+                endif()
+                add_test(NAME rh850-stm32 COMMAND ${_machine_test} mixed
+                    --stm32 "${RH850_STM32_DIR}" --stm32-module "${RH850_STM32_MODULE}"
+                    --device "${ATHRILL_DEVICE_DIR}" ${_time_arg})
+            endif()
+        endif()
     endif()
     set(RH850_SAMPLE_ELF "" CACHE FILEPATH "Valid RH850 ELF for the malformed ELF test (optional)")
     set(RH850_SAMPLE_MEMORY "${CMAKE_CURRENT_SOURCE_DIR}/params/rh850f1k/atk2-sc1/memory.txt" CACHE FILEPATH "Memory map for RH850_SAMPLE_ELF")
@@ -236,7 +363,7 @@ if(BUILD_TESTING)
     endif()
 endif()
 message(STATUS "Athrill source: ${ATHRILL_ROOT}")
-message(STATUS "Athrill core version: ${ATHRILL_CORE_VERSION} (minimum ${RH850_MIN_ATHRILL_CORE_VERSION})")
+message(STATUS "Athrill core version: ${ATHRILL_CORE_VERSION}")
 message(STATUS "Athrill target: RH850F1X")
 message(STATUS "Athrill EXDEV: ${ATHRILL_ENABLE_EXDEV}")
 message(STATUS "Athrill mROS: ${ATHRILL_ENABLE_MROS}")

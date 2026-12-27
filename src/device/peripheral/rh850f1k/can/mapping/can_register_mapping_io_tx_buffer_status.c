@@ -39,6 +39,7 @@
  *
  *  $Id$
  */
+#include "can_state.h"
 #include "can_register_mapping_io.h"
 #include "can_register.h"
 #include "can_buffer.h"
@@ -57,57 +58,34 @@ void can_register_reset_tx_buffer_status(CanRegisterResetType type)
 	}
 
 }
-void can_register_mapping_io_RSCANnTMTRSTSy(CanRegisterIoType io_type, CanRegisterIoArgType *arg)
+void can_register_mapping_io_tx_status(CanRegisterIoType io_type, CanRegisterIoArgType *arg)
 {
-	uint32 data = 0x0;
-	uint32 p = 0;
-	uint32 index = CAN_REG_GROUP_INDEX(arg->address, CAN_REG_RSCANnTMTRSTSy(0), 4U);
-	CanChannelIdType cid;
-	CanBufferIdxType bid;
-
-	if (io_type == CanRegisterIo_Read) {
-		for (cid = (index * 2U); cid < ((index * 2U) + 2U); cid++) {
-			for (bid = 0; bid < CAN_TX_CHANNEL_BUFFER_NUM; bid++) {
-				CAN_REG_UPDATE_REG_BIT(can_tx_buffer_control.buf[cid][bid].ctrl.req_tx, p, data);
-				p++;
-			}
+	if (io_type != CanRegisterIo_Read) {
+		return;
+	}
+	uint32 address = CAN_REG_GET_ALIGNED_ADDR(arg->address);
+	uint32 group = (address - CAN_REG_RSCANnTMTRSTSy(0)) / 16U;
+	uint32 index = (address - CAN_REG_RSCANnTMTRSTSy(0)) % 16U / 4U;
+	uint32 data = 0;
+	for (uint32 bit = 0; bit < 32U; bit++) {
+		uint32 number = index * 32U + bit;
+		CanTxBufferType *buffer = &can_tx_buffer_control.buf[number / 16U][number % 16U];
+		bool flag = FALSE;
+		switch (group) {
+		case 0:
+			flag = buffer->ctrl.req_tx;
+			break;
+		case 1:
+			flag = buffer->ctrl.abort;
+			break;
+		case 2:
+			flag = (buffer->status.result & CAN_TX_BUFFER_RESULT_OK) != 0;
+			break;
+		case 3:
+			flag = buffer->status.result == CAN_TX_BUFFER_RESULT_ABORT;
+			break;
 		}
-		can_register_write_data32(CAN_REG_GET_ALIGNED_ADDR(arg->address), data);
+		CAN_REG_UPDATE_REG_BIT(flag, bit, data);
 	}
-	else { /* CanRegisterIo_Write */
-		// nothing to do
-		// ユーザ側は参照のみ
-	}
-
-	return;
-}
-
-void can_register_mapping_io_RSCANnTMTCSTSy(CanRegisterIoType io_type, CanRegisterIoArgType *arg)
-{
-	uint32 data = 0x0;
-	uint32 p = 0;
-	uint32 index = CAN_REG_GROUP_INDEX(arg->address, CAN_REG_RSCANnTMTCSTSy(0), 4U);
-	CanChannelIdType cid;
-	CanBufferIdxType bid;
-
-	if (io_type == CanRegisterIo_Read) {
-		for (cid = (index * 2U); cid < ((index * 2U) + 2U); cid++) {
-			for (bid = 0; bid < CAN_TX_CHANNEL_BUFFER_NUM; bid++) {
-				if ((can_tx_buffer_control.buf[cid][bid].status.result & CAN_TX_BUFFER_RESULT_OK) != 0U) {
-					data |= (1U << (p));
-				}
-				else {
-					data &= ~(1U << (p));
-				}
-				p++;
-			}
-		}
-		can_register_write_data32(CAN_REG_GET_ALIGNED_ADDR(arg->address), data);
-	}
-	else { /* CanRegisterIo_Write */
-		// nothing to do
-		// ユーザ側は参照のみ
-	}
-
-	return;
+	can_register_write_data32(address, data);
 }

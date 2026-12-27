@@ -39,19 +39,19 @@
  *
  *  $Id$
  */
+#include "can_state.h"
 #include "can_register_mapping_io.h"
 #include "can_register.h"
 #include "can_fifo.h"
 #include "can_register_mapping_reset.h"
 
-static 	CanDataType txrx_tx_fifodata;
 
 
 void can_register_reset_txrx_fifo(CanRegisterResetType type)
 {
 	CanChannelIdType cid;
 	uint32 fifo_id;
-	memset(&txrx_tx_fifodata, 0, sizeof(CanDataType));
+	memset(can_device_state()->staging, 0, sizeof(can_device_state()->staging));
 	if (type == CanRegisterResetType_MCU_RESET) {
 		for (cid = 0U; cid < CAN_CHANNEL_NUM; cid++) {
 			for (fifo_id = 0U; fifo_id < CAN_FIFO_FLAG_NUM; fifo_id++) {
@@ -128,14 +128,6 @@ void can_register_mapping_io_RSCANnCFCCk(CanRegisterIoType io_type, CanRegisterI
 		//モデルへの同期処理
 		// 23 ～ 20 CFTML[3:0]
 		can_txrx_fifo_control.buf[cid][bid].config.tx_bufno = CAN_REG_GET_MASK_DATA(data >> 20U, 0xF);
-		{
-			/*
-			 * RSCANnTMCp レジスタが次の条件を満たす場合は、 “00H” にしてください。
-			 *  RSCANnCFCCk レジスタの CFTML[3:0] ビットで選択した送信バッファ番号に対応する
-			 *  RSCANnTMCp レジスタ（ p = m × 16 + CFTML[3:0] ビットの値）
-			 */
-			can_tx_buffer_control.buf[cid][can_txrx_fifo_control.buf[cid][bid].config.tx_bufno].ctrl.req_tx = FALSE;
-		}
 		// 17 ～ 16 CFM[1:0]
 		can_txrx_fifo_control.buf[cid][bid].config.mode = CAN_REG_GET_MASK_DATA(data >> 16U, 0x3);
 		// 15 ～ 13 CFIGCV [2:0]
@@ -154,6 +146,9 @@ void can_register_mapping_io_RSCANnCFCCk(CanRegisterIoType io_type, CanRegisterI
 			(void)can_txrxfifo_clear(cid, bid);
 			can_txrx_fifo_control.buf[cid][bid].status.txrx_empty = TRUE;
 			can_txrx_fifo_control.buf[cid][bid].status.txrx_full = FALSE;
+			can_txrx_fifo_control.buf[cid][bid].status.txrx_lost = FALSE;
+			can_txrx_fifo_control.buf[cid][bid].status.tx_intr = FALSE;
+			can_txrx_fifo_control.buf[cid][bid].status.rx_intr = FALSE;
 		}
 	}
 	return;
@@ -184,11 +179,17 @@ void can_register_mapping_io_RSCANnCFSTSk(CanRegisterIoType io_type, CanRegister
 		can_register_read_data32(CAN_REG_GET_ALIGNED_ADDR(arg->address), &data);
 		//モデルへの同期処理
 		//4 CFTXIF
-		CAN_REG_UPDATE_MODEL_FLAG(data, 4U, can_txrx_fifo_control.buf[cid][bid].status.tx_intr);
+		if (!(data & 16U)) {
+			can_txrx_fifo_control.buf[cid][bid].status.tx_intr = FALSE;
+		}
 		//3 CFRXIF
-		CAN_REG_UPDATE_MODEL_FLAG(data, 3U, can_txrx_fifo_control.buf[cid][bid].status.rx_intr);
+		if (!(data & 8U)) {
+			can_txrx_fifo_control.buf[cid][bid].status.rx_intr = FALSE;
+		}
 		//2 CFMLT
-		CAN_REG_UPDATE_MODEL_FLAG(data, 2U, can_txrx_fifo_control.buf[cid][bid].status.txrx_lost);
+		if (!(data & 4U)) {
+			can_txrx_fifo_control.buf[cid][bid].status.txrx_lost = FALSE;
+		}
 	}
 	return;
 }
@@ -207,8 +208,8 @@ void can_register_mapping_io_RSCANnCFPCTRk(CanRegisterIoType io_type, CanRegiste
 		//モデルへの同期処理
 		if (CAN_REG_GET_MASK_DATA(data, 0xFF) == 0xFF) {
 			if (can_txrx_fifo_control.buf[cid][bid].config.mode == CAN_TXRX_FIFO_MODE_TX) {
-				(void)can_txrxfifo_put_txdata(cid, bid, &txrx_tx_fifodata);
-				memset(&txrx_tx_fifodata, 0, sizeof(CanDataType));
+				(void)can_txrxfifo_put_txdata(cid, bid, &can_device_state()->staging[cid][bid]);
+				memset(&can_device_state()->staging[cid][bid], 0, sizeof(CanDataType));
 			}
 			else {
 				(void)can_txrxfifo_next_rxdata(cid, bid);
@@ -268,11 +269,12 @@ void can_register_mapping_io_RSCANnCFIDk(CanRegisterIoType io_type, CanRegisterI
 		if (can_txrx_fifo_control.buf[cid][bid].config.mode == CAN_TXRX_FIFO_MODE_TX) {
 			can_register_read_data32(CAN_REG_GET_ALIGNED_ADDR(arg->address), &data);
 			// 31 CFIDE
-			CAN_REG_UPDATE_MODEL_FLAG(data, 31U, txrxdata.ide);
+			CAN_REG_UPDATE_MODEL_FLAG(data, 31U, can_device_state()->staging[cid][bid].ide);
 			// 30 CFRTR
-			CAN_REG_UPDATE_MODEL_FLAG(data, 30U, txrxdata.rtr);
+			CAN_REG_UPDATE_MODEL_FLAG(data, 30U, can_device_state()->staging[cid][bid].rtr);
+			CAN_REG_UPDATE_MODEL_FLAG(data, 29U, can_device_state()->staging[cid][bid].history);
 			// 28 ～ 0 CFID [28:0]
-			txrx_tx_fifodata.id = CAN_REG_GET_MASK_DATA(data, 0x1FFFFFFF);
+			can_device_state()->staging[cid][bid].id = CAN_REG_GET_MASK_DATA(data, 0x1FFFFFFF);
 		}
 	}
 	return;
@@ -302,9 +304,9 @@ void can_register_mapping_io_RSCANnCFPTRk(CanRegisterIoType io_type, CanRegister
 		if (can_txrx_fifo_control.buf[cid][bid].config.mode == CAN_TXRX_FIFO_MODE_TX) {
 			can_register_read_data32(CAN_REG_GET_ALIGNED_ADDR(arg->address), &data);
 			// 31 ～ 28 CFDLC [3:0]
-			txrx_tx_fifodata.dlc = CAN_REG_GET_MASK_DATA(data >> 28U, 0xF);
+			can_device_state()->staging[cid][bid].dlc = CAN_REG_GET_MASK_DATA(data >> 28U, 0xF);
 			// 27 ～ 16 CFPTR [11:0]
-			txrx_tx_fifodata.label = CAN_REG_GET_MASK_DATA(data >> 16U, 0xFFF);
+			can_device_state()->staging[cid][bid].label = CAN_REG_GET_MASK_DATA(data >> 16U, 0xFFF);
 		}
 	}
 	return;
@@ -339,13 +341,13 @@ void can_register_mapping_io_RSCANnCFDF0k(CanRegisterIoType io_type, CanRegister
 		if (can_txrx_fifo_control.buf[cid][bid].config.mode == CAN_TXRX_FIFO_MODE_TX) {
 			can_register_read_data32(CAN_REG_GET_ALIGNED_ADDR(arg->address), &data);
 			// 7 ～ 0 CFDB0 [7:0]
-			txrx_tx_fifodata.data[0] = array[0];
+			can_device_state()->staging[cid][bid].data[0] = array[0];
 			// 15 ～ 8 CFDB1 [7:0]
-			txrx_tx_fifodata.data[1] = array[1];
+			can_device_state()->staging[cid][bid].data[1] = array[1];
 			// 23 ～ 16 CFDB2 [7:0]
-			txrx_tx_fifodata.data[2] = array[2];
+			can_device_state()->staging[cid][bid].data[2] = array[2];
 			// 31 ～ 24 CFDB3 [7:0]
-			txrx_tx_fifodata.data[3] = array[3];
+			can_device_state()->staging[cid][bid].data[3] = array[3];
 		}
 	}
 	return;
@@ -380,13 +382,13 @@ void can_register_mapping_io_RSCANnCFDF1k(CanRegisterIoType io_type, CanRegister
 		if (can_txrx_fifo_control.buf[cid][bid].config.mode == CAN_TXRX_FIFO_MODE_TX) {
 			can_register_read_data32(CAN_REG_GET_ALIGNED_ADDR(arg->address), &data);
 			// 7 ～ 0 CFDB4 [7:0]
-			txrx_tx_fifodata.data[4] = array[0];
+			can_device_state()->staging[cid][bid].data[4] = array[0];
 			// 15 ～ 8 CFDB5 [7:0]
-			txrx_tx_fifodata.data[5] = array[1];
+			can_device_state()->staging[cid][bid].data[5] = array[1];
 			// 23 ～ 16 CFDB6 [7:0]
-			txrx_tx_fifodata.data[6] = array[2];
+			can_device_state()->staging[cid][bid].data[6] = array[2];
 			// 31 ～ 24 CFDB7 [7:0]
-			txrx_tx_fifodata.data[7] = array[3];
+			can_device_state()->staging[cid][bid].data[7] = array[3];
 		}
 	}
 	return;
