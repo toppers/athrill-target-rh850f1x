@@ -337,6 +337,12 @@ Std_ReturnType cpu_supply_clock(CoreIdType core_id)
 	return STD_E_OK;
 }
 
+Std_ReturnType cpu_supply_clock_for(CpuType *cpu, CoreIdType core_id)
+{
+	(void)cpu;
+	return cpu_supply_clock(core_id);
+}
+
 void cpu_illegal_opcode_trap(CoreIdType core_id)
 {
 	uint32 eicc;

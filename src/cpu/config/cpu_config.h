@@ -110,4 +110,15 @@
 #define PLLS		0xfff89004
 
 
+#include "device/device_state.h"
+
+struct Rh850JitState;	/* cpu/jit/rh850_jit.h */
+
+/* What belongs to one machine beside the registers of its cores: virtual_cpu.target_state */
+#define ATHRILL_TARGET_CPU_CONTEXT
+typedef struct TargetCpuState {
+	Rh850DeviceStateType	device;
+	struct Rh850JitState	*jit[CPU_CONFIG_CORE_NUM];	/* NULL: the interpreter */
+} TargetCpuStateType;
+
 #endif /* _CPU_CONFIG_H_ */

@@ -78,6 +78,7 @@ src/debugger/executor/concrete_executor/dbg_target_serial_tcp.c
 src/debugger/interaction/inc/dbg_interaction_target_ids.h
 src/device/device.c
 src/device/device.h
+src/device/device_state.h
 src/device/intc/intc.c
 src/device/intc/intc.h
 src/device/intc/intc_target.c
