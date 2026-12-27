@@ -82,6 +82,7 @@ void device_destroy_intc(Rh850IntcStateType *intc)
 	free(intc->control);
 	intc->control = NULL;
 	intc->pending = 0;
+	intc->active_since = 0;
 }
 
 void device_init_intc(CpuType *cpu, MpuAddressRegionType *region)
@@ -124,10 +125,12 @@ void device_supply_clock_intc(DeviceClockType *dev_clock)
 	CoreIdType coreId_num = dev_clock->target_device->core_count;
 	ExceptionRequestEntryType *exception;
 
-#ifndef CPUEMU_CLOCK_BUG_FIX
-	dev_clock->clock++;
-#else
-#endif /* CPUEMU_CLOCK_BUG_FIX */
+	/* A handler stays active between calls, up to and including its return. */
+	Rh850IntcStateType *intc = &dev_clock->target_device->intc;
+	if (intc->active_since != 0U) {
+		dev_clock->intclock += dev_clock->clock - intc->active_since;
+		intc->active_since = 0U;
+	}
 
 	for (coreId = 0; coreId < coreId_num; coreId++) {
 		judge_pending_UserIntr(&intc_control[coreId], coreId);
@@ -141,6 +144,7 @@ void device_supply_clock_intc(DeviceClockType *dev_clock)
 	for (coreId = 0; coreId < coreId_num; coreId++) {
 		if (intc_control[coreId].current_exception != NULL) {
 			dev_clock->intclock++;
+			intc->active_since = dev_clock->clock + 1U;
 			break;
 		}
 	}

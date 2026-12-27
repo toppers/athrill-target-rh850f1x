@@ -135,6 +135,10 @@ void device_init_can(MpuAddressRegionType *region)
 	/* Without DEBUG_FUNC_ENABLE_CAN the registers answer and nothing is sent. */
 	if (virtual_cpu.target_state.device.enable_can) {
 		can_line_init(state);
+		if (state->polling) {
+			/* Active mROS and Hakoniwa transports run alongside the CPU. */
+			virtual_cpu.target_state.device.tick_every_clock = TRUE;
+		}
 	}
 }
 
@@ -185,7 +189,7 @@ static void poll_legacy(struct CanDeviceState *state, CanChannelIdType cid)
 	}
 }
 
-/* A sleeping CPU must wake for the next event. Without one the channel sets no limit. */
+/* Both a batch and a halted CPU stop at the next event. */
 static void limit_skip(const struct CanDeviceState *state, DeviceClockType *dev_clock)
 {
 	if (state->next_event == UINT64_MAX) {

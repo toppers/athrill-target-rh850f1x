@@ -18,6 +18,7 @@ test/console.cpp
 test/can/bus.yaml
 test/can/can_node.c
 test/can/test_can.c
+test/device_events_test.cpp
 test/exdev_test_abi.h
 test/exdev_test_device.c
 test/machines.py

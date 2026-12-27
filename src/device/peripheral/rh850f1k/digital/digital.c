@@ -50,7 +50,15 @@
 
 void device_init_digital(MpuAddressRegionType *region)
 {
-	virtual_cpu.target_state.device.digital.prev_value = 0xffU;
+	Rh850DeviceStateType *device = &virtual_cpu.target_state.device;
+	Rh850DigitalStateType *digital = &device->digital;
+	digital->prev_value = 0xffU;
+	/* The backing register belongs to this machine for its lifetime. */
+	if (mpu_get_pointer(0U, DIGITAL_REGADD_PSW, &digital->psw) != STD_E_OK) {
+		printf("ERROR: device_init_digital() can not read DIGITAL_REGADD_PSW\n");
+		device->failed = TRUE;
+		return;
+	}
 	(void)mpu_put_data8(0U, DIGITAL_REGADD_DSW + 0, 0xff);
 	(void)mpu_put_data8(0U, DIGITAL_REGADD_DSW + 1, 0xff);
 	(void)mpu_put_data8(0U, DIGITAL_REGADD_DSW + 2, 0xff);
@@ -61,18 +69,8 @@ void device_init_digital(MpuAddressRegionType *region)
 
 void device_supply_clock_digital(DeviceClockType *dev_clock)
 {
-	Std_ReturnType err;
 	Rh850DigitalStateType *digital = &dev_clock->target_device->digital;
-	uint8 *datap;
-	uint8 data;
-
-	err = mpu_get_pointer(0U, DIGITAL_REGADD_PSW, &datap);
-	if (err != STD_E_OK) {
-		printf("ERROR: device_supply_clock_digital() can not read DIGITAL_REGADD_PSW\n");
-		dev_clock->target_device->failed = TRUE;
-		return;
-	}
-	data = *datap;
+	uint8 data = *digital->psw;
 	if ((!DIGITAL_IS_BITSET(digital->prev_value, DIGITAL_BITPOS_PSW1))
 			& (DIGITAL_IS_BITSET(data, DIGITAL_BITPOS_PSW1))) {
 		device_raise_int(DIGITAL_PSW1_INTNO);

@@ -47,6 +47,7 @@
 #include <stdio.h>
 #include "std_device_ops.h"
 #include "athrill_device.h"
+#include "hakoniwa/athrill_hakoniwa.h"
 #ifdef SERIAL_FIFO_ENABLE
 #include "serial_fifo.h"
 #endif /* SERIAL_FIFO_ENABLE */
@@ -156,6 +157,11 @@ void device_init(CpuType *cpu, DeviceClockType *dev_clock)
 	device->process = athrill_machine_is_process(device->machine);
 #endif
 	device->failed = FALSE;
+	device->tick_every_clock = FALSE;
+	if (device->process && athrill_hakoniwa_is_enabled()) {
+		char *asset;
+		device->tick_every_clock = cpuemu_get_devcfg_string("DEBUG_FUNC_HAKO_ASSET_NAME", &asset) == STD_E_OK;
+	}
 	device->debugger.file.in.file.fd = -1;
 	device->debugger.file.in.file.isset = -1;
 	device->debugger.file.out.file.fd = -1;
@@ -180,6 +186,9 @@ void device_init(CpuType *cpu, DeviceClockType *dev_clock)
 		return;
 	}
 	device_init_digital(NULL);
+	if (device->failed) {
+		return;
+	}
 
 	device_serial_init(device);
 	if (device->failed) {
@@ -194,12 +203,27 @@ void device_init(CpuType *cpu, DeviceClockType *dev_clock)
 #ifdef SERIAL_FIFO_ENABLE
 	if (device->process) {
 		athrill_device_init_serial_fifo();
+		for (uint32 ch = 0; ch < SERIAL_FIFO_MAX_CHANNEL_NUM; ch++) {
+			AthrillSerialFifoType *fifo;
+			athrill_device_get_serial_fifo_buffer(ch, &fifo);
+			if (fifo != NULL && !fifo->disable_cpu_io) {
+				device->tick_every_clock = TRUE;
+				break;
+			}
+		}
 	}
 #endif /* SERIAL_FIFO_ENABLE */
 
 #ifdef EXDEV_ENABLE
 	if (device->process) {
 		device_init_athrill_exdev();
+		/* The core registers each loaded plugin as a dynamic DEVICE region. */
+		for (uint32 i = 0; i < mpu_address_map.dynamic_map_num; i++) {
+			if (mpu_address_map.dynamic_map[i].type == DEVICE) {
+				device->tick_every_clock = TRUE;
+				break;
+			}
+		}
 	}
 #endif /* EXDEV_ENABLE */
 	return;
@@ -243,7 +267,8 @@ void device_supply_clock(DeviceClockType *dev_clock)
 		return;
 	}
 #endif
-	dev_clock->min_intr_interval = DEVICE_CLOCK_MAX_INTERVAL;
+	/* A halted CPU skips as far as the other devices allow. */
+	dev_clock->min_intr_interval = (device->tick_every_clock && !dev_clock->is_halt) ? 1U : DEVICE_CLOCK_MAX_INTERVAL;
 	dev_clock->can_skip_clock = TRUE;
 
 	CPUEMU_DEV_TIMER_PROF_START();
@@ -280,13 +305,14 @@ void device_supply_clock(DeviceClockType *dev_clock)
 	}
 #endif /* EXDEV_ENABLE */
 	CPUEMU_DEV_INTR_PROF_START();
-	if (device->intc.pending != 0U) {
+	if (device->intc.pending != 0U || device->intc.active_since != 0U) {
 		device_supply_clock_intc(dev_clock);
 	}
 	CPUEMU_DEV_INTR_PROF_END();
 
 #ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
-	if (!device->process && dev_clock->is_halt && dev_clock->min_intr_interval != DEVICE_CLOCK_MAX_INTERVAL) {
+	/* HALT can be the instruction immediately following this device tick. */
+	if (!device->process && dev_clock->min_intr_interval != DEVICE_CLOCK_MAX_INTERVAL) {
 		uint64 remaining = cpuemu_get_cpu_end_clock() - dev_clock->clock;
 		if (remaining < dev_clock->min_intr_interval) {
 			dev_clock->min_intr_interval = remaining;

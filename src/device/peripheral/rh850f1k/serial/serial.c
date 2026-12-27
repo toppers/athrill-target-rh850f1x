@@ -87,10 +87,9 @@ void device_init_serial(MpuAddressRegionType *region)
 		state->channels[ch].rx_intno = serial_rlin3x_get_rx_intno(ch);
 		state->channels[ch].tx_intno = serial_rlin3x_get_tx_intno(ch);
 		state->channels[ch].is_send_data = FALSE;
-		state->channels[ch].start_clock = 0U;
 		state->channels[ch].ops = NULL;
-		state->channels[ch].send_counter = 0U;
-		state->channels[ch].received_counter = 0U;
+		state->channels[ch].send_clock = 0U;
+		state->channels[ch].receive_clock = 0U;
 		state->channels[ch].is_send_enable = FALSE;
 		state->channels[ch].is_read_enable = FALSE;
 		state->channels[ch].is_reset_mode = TRUE;
@@ -106,89 +105,66 @@ void device_init_serial(MpuAddressRegionType *region)
 
 static void serial_receive(Rh850SerialStateType *state, SerialDeviceType *serial)
 {
+	DeviceClockType *clock = serial->dev_clock;
 	uint8 data;
-	bool ret;
 
-	if (serial->ops == NULL) {
+	if (serial->ops == NULL || !serial->is_read_enable) {
 		return;
 	}
-
-	//受信の有効・無効確認
-	if (!(serial->is_read_enable)) {
+	if (!serial->is_receiving) {
+		if (!serial->ops->getchar(serial->id, &data)) {
+			return;
+		}
+		serial->is_receiving = TRUE;
+		(void)serial_put_data8(state->region, CPU_CONFIG_CORE_ID_0, (RLIN3xLURDRL(serial->id) & state->region->mask), data);
+		serial->receive_clock = clock->clock + state->receive_time + 1U;
+	}
+	else if (clock->clock >= serial->receive_clock) {
+		device_raise_int(serial->rx_intno);
+		serial->is_receiving = FALSE;
+		/* Poll for the next character on the following clock. */
+		clock->min_intr_interval = 1U;
 		return;
 	}
-
-	if (serial->is_receiving == FALSE) {
-		/*
-		 * ユーザがレディ状態
-		 */
-		ret = serial->ops->getchar(serial->id, &data);
-		if (ret == TRUE) {
-			serial->is_receiving = TRUE;
-			//受信データをセットする．
-			(void)serial_put_data8(state->region, CPU_CONFIG_CORE_ID_0, (RLIN3xLURDRL(serial->id) & state->region->mask), data);
-			serial->received_counter = state->receive_time;
-		}
+	uint64 interval = serial->receive_clock - clock->clock;
+	if (interval < clock->min_intr_interval) {
+		clock->min_intr_interval = interval;
 	}
-	else {
-		if (serial->received_counter > 0U) {
-			serial->received_counter--;
-		}
-		else {
-			device_raise_int(serial->rx_intno);
-			serial->is_receiving = FALSE;
-		}
-	}
-
-	return;
 }
 
 static void serial_send(Rh850SerialStateType *state, SerialDeviceType *serial)
 {
-	//送信の有効・無効確認
-	if (!(serial->is_send_enable)) {
+	DeviceClockType *clock = serial->dev_clock;
+
+	if (!serial->is_send_enable || (!serial->is_send_data && !serial->is_sending)) {
 		return;
 	}
-
-	if (serial->is_send_data == TRUE) {
+	if (serial->send_clock == 0U) {
 		serial->is_sending = TRUE;
+		if (serial->ops != NULL && serial->ops->flush != NULL) {
+			serial->ops->flush(serial->id);
+		}
+		serial->is_send_data = FALSE;
+		if (serial->is_send_start_intr) {
+			device_raise_int(serial->tx_intno);
+		}
+		serial->send_clock = clock->clock + (state->send_time ? state->send_time : 1U);
 	}
-
-	//送信中処理
-	if (serial->is_sending == TRUE) {
-		if (serial->send_counter == 0U) {
-			//送信開始
-			//(void)serial->ops->putchar(serial->id, serial->send_data);
-			if (serial->ops != NULL && serial->ops->flush != NULL) {
-				serial->ops->flush(serial->id);
-			}
-			serial->is_send_data = FALSE;
-
-			if (serial->is_send_start_intr) {
-				device_raise_int(serial->tx_intno);
-			}
-			serial->send_counter++;
+	else if (clock->clock >= serial->send_clock) {
+		if (!serial->is_send_start_intr) {
+			device_raise_int(serial->tx_intno);
 		}
-		else if (serial->send_counter >= state->send_time) {
-			//送信完了
-			if (!(serial->is_send_start_intr)) {
-				device_raise_int(serial->tx_intno);
-				serial->is_sending = FALSE;
-			}
-			else {
-				if (!(serial->is_send_data)) {
-					serial->is_sending = FALSE;
-				}
-			}
-			serial->send_counter = 0U;
+		serial->is_sending = serial->is_send_start_intr && serial->is_send_data;
+		serial->send_clock = 0U;
+		if (serial->is_send_data) {
+			clock->min_intr_interval = 1U;
 		}
-		else {
-			//送信中
-			serial->send_counter++;
-		}
+		return;
 	}
-
-	return;
+	uint64 interval = serial->send_clock - clock->clock;
+	if (interval < clock->min_intr_interval) {
+		clock->min_intr_interval = interval;
+	}
 }
 
 void device_supply_clock_serial(DeviceClockType *dev_clock)
@@ -199,11 +175,6 @@ void device_supply_clock_serial(DeviceClockType *dev_clock)
 	serial->dev_clock = dev_clock;
 	serial_receive(state, serial);
 	serial_send(state, serial);
-#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
-	if (!dev_clock->target_device->process && (serial->is_receiving || serial->is_sending)) {
-		dev_clock->can_skip_clock = FALSE;
-	}
-#endif
 }
 
 void device_ex_serial_register_ops(uint8 channel, DeviceExSerialOpType *ops)
@@ -230,8 +201,8 @@ static void serial_change_mode_reset(Rh850SerialStateType *state, MpuAddressRegi
 	state->channels[ch].is_read_enable = FALSE;
 	state->channels[ch].is_send_enable = FALSE;
 
-	state->channels[ch].received_counter = 0U;
-	state->channels[ch].send_counter = 0U;
+	state->channels[ch].receive_clock = 0U;
+	state->channels[ch].send_clock = 0U;
 
 	return;
 }
@@ -294,8 +265,18 @@ static Std_ReturnType serial_put_data8(MpuAddressRegionType *region, CoreIdType 
 	}
 	else if (addr == RLIN3xLUOER(ch)) {
 		if (!(state->channels[ch].is_reset_mode)) {
-			state->channels[ch].is_read_enable = RLIN3x_LUOER_ISSET_UROE(data);
-			state->channels[ch].is_send_enable = RLIN3x_LUOER_ISSET_UTOE(data);
+			SerialDeviceType *serial = &state->channels[ch];
+			bool read = RLIN3x_LUOER_ISSET_UROE(data);
+			bool send = RLIN3x_LUOER_ISSET_UTOE(data);
+			/* While disabled, store the remaining clocks instead of the deadline. */
+			if (serial->is_receiving && read != serial->is_read_enable) {
+				serial->receive_clock += read ? cpuemu_get_clock() : -cpuemu_get_clock();
+			}
+			if (serial->send_clock != 0U && send != serial->is_send_enable) {
+				serial->send_clock += send ? cpuemu_get_clock() : -cpuemu_get_clock();
+			}
+			serial->is_read_enable = read;
+			serial->is_send_enable = send;
 		}
 	}
 	else if (addr == (RLIN3x_LUOR1(ch))) {

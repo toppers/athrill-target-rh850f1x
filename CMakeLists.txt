@@ -246,6 +246,13 @@ endif()
 if(BUILD_TESTING)
     # The instruction tests use the default machine directly.
     if(NOT ATHRILL_ENABLE_MULTI_INSTANCE)
+        add_executable(rh850-device-events test/device_events_test.cpp)
+        athrill_rh850_configure_target(rh850-device-events)
+        target_include_directories(rh850-device-events PRIVATE
+            $<TARGET_PROPERTY:athrill3,INCLUDE_DIRECTORIES>
+            $<TARGET_PROPERTY:athrill_rh850_device,INCLUDE_DIRECTORIES>)
+        target_link_libraries(rh850-device-events PRIVATE ${_athrill_link})
+        add_test(NAME rh850-device-events COMMAND rh850-device-events)
         add_executable(rh850-insn test/insn/runner.c)
         add_executable(rh850-link-test test/insn/link_test.c)
         add_executable(rh850-exception-test test/insn/exception_test.c)
