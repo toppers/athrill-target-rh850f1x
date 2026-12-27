@@ -39,6 +39,7 @@
  *
  *  $Id$
  */
+#include "can_state.h"
 #include "can_register_mapping_io.h"
 #include "can_register.h"
 #include "can_fifo.h"
@@ -64,6 +65,7 @@ void can_register_reset_global(CanRegisterResetType type)
 	}
 	else if (type == CanRegisterResetType_GLOBAL_RESET) {
 		can_mode_global.status.dlc_error = FALSE;
+		can_device_state()->msg_lost = FALSE;
 		can_mode_global.status.GHLTSTS = FALSE;
 	}
 	else if (type == CanRegisterResetType_CHANNEL_RESET) {
@@ -72,7 +74,6 @@ void can_register_reset_global(CanRegisterResetType type)
 
 	return;
 }
-
 
 void can_register_mapping_io_RSCANnGCFG(CanRegisterIoType io_type, CanRegisterIoArgType *arg)
 {
@@ -98,8 +99,6 @@ void can_register_mapping_io_RSCANnGCTR(CanRegisterIoType io_type, CanRegisterIo
 	uint32 data;
 	uint32 current_gslpr;
 	uint32 current_gmdc;
-	static uint32 old_gslpr = 0x01; // reset value
-	static uint32 old_gmdc = 0x01; // reset value
 
 	can_register_read_data32(CAN_REG_RSCANnGCTR, &data);
 	current_gslpr = CAN_REG_GET_MASK_DATA(data >> 2U, 0x1);
@@ -113,7 +112,7 @@ void can_register_mapping_io_RSCANnGCTR(CanRegisterIoType io_type, CanRegisterIo
 		CAN_REG_UPDATE_MODEL_FLAG(data, 8U, can_mode_global.ctrl.enable_dlc_error);
 
 		// 2 GSLPR
-		if (current_gslpr != old_gslpr) {
+		if (current_gslpr != can_mode_global.ctrl.stop) {
 			if (current_gslpr != 0U) {
 				can_mode_global_event(&can_mode_global, CanModeGlobalEvent_SET_STOP);
 			}
@@ -122,7 +121,7 @@ void can_register_mapping_io_RSCANnGCTR(CanRegisterIoType io_type, CanRegisterIo
 			}
 		}
 		// 1、 0 GMDC[1:0]
-		if (current_gmdc != old_gmdc) {
+		if (current_gmdc != can_mode_global.ctrl.select_mode) {
 			if (current_gmdc == CAN_MODE_GLOBAL_MODE_RUN) {
 				can_mode_global_event(&can_mode_global, CanModeGlobalEvent_SET_RUN);
 			}
@@ -133,8 +132,7 @@ void can_register_mapping_io_RSCANnGCTR(CanRegisterIoType io_type, CanRegisterIo
 				can_mode_global_event(&can_mode_global, CanModeGlobalEvent_SET_TEST);
 			}
 		}
-		old_gmdc = current_gmdc;
-		old_gslpr = current_gslpr;
+
 	}
 	// 2 GSLPR
 	CAN_REG_UPDATE_REG_BIT(can_mode_global.ctrl.stop, 2U, data);
@@ -170,6 +168,7 @@ void can_register_mapping_io_RSCANnGERFL(CanRegisterIoType io_type, CanRegisterI
 
 	can_register_read_data32(CAN_REG_RSCANnGERFL, &data);
 	if (io_type == CanRegisterIo_Read) {
+		data = 0;
 		//0 DEF
 		CAN_REG_UPDATE_REG_BIT(can_mode_global.status.dlc_error, 0U, data);
 
@@ -189,6 +188,9 @@ void can_register_mapping_io_RSCANnGERFL(CanRegisterIoType io_type, CanRegisterI
 	else { /* CanRegisterIo_Write */
 		//モデルへの同期処理
 
+		if ((data & 2U) == 0) {
+			can_device_state()->msg_lost = FALSE;
+		}
 		//0 DEF
 		if ((data & 0x1) == 0x0) {
 			can_mode_global.status.dlc_error = FALSE;
@@ -197,141 +199,53 @@ void can_register_mapping_io_RSCANnGERFL(CanRegisterIoType io_type, CanRegisterI
 	return;
 }
 
-bool can_register_mapping_io_RSCANnGTINTSTS_is_tx_intr(CanChannelIdType cid)
+uint32 can_tx_interrupt_status(CanChannelIdType cid)
 {
-	CanBufferIdxType bid;
-
-	for (bid = 0; bid < CAN_TX_CHANNEL_BUFFER_NUM; bid++) {
-		uint32 flag_id = CAN_TX_BUFFER_FLAG_ID(CAN_TX_BUFFER_ID(cid, bid));
-		uint32 flag_idx = CAN_TX_BUFFER_FLAG_IDX(CAN_TX_BUFFER_ID(cid, bid));
-		if (CAN_DATA_IS_BITSET(can_tx_buffer_control.intr_enable[flag_id], flag_idx)) {
-			if ((can_tx_buffer_control.buf[cid][bid].status.result & 0x10) != 0U) {
-				return TRUE;
-			}
+	uint32 flags = 0;
+	for (CanBufferIdxType bid = 0; bid < CAN_TX_CHANNEL_BUFFER_NUM; bid++) {
+		uint32 number = CAN_TX_BUFFER_ID(cid, bid);
+		uint32 bank = CAN_TX_BUFFER_FLAG_ID(number);
+		uint8 result = can_tx_buffer_control.buf[cid][bid].status.result;
+		if ((result & CAN_TX_BUFFER_RESULT_OK) &&
+				CAN_DATA_IS_BITSET(can_tx_buffer_control.intr_enable[bank], CAN_TX_BUFFER_FLAG_IDX(number))) {
+			flags |= 1U;
+		}
+		if (result == CAN_TX_BUFFER_RESULT_ABORT && (can_mode_global.channel[cid].control & (1U << 16U))) {
+			flags |= 2U;
 		}
 	}
-	return FALSE;
+	if (can_tx_queue[cid].config.enable_intr && can_tx_queue[cid].status.intr_req) {
+		flags |= 4U;
+	}
+	for (CanBufferIdxType bid = 0; bid < CAN_TXRX_CHANNEL_FIFO_NUM; bid++) {
+		CanTxRxFifoBufferType *fifo = &can_txrx_fifo_control.buf[cid][bid];
+		if (fifo->config.enable_tx_intr && fifo->status.tx_intr) {
+			flags |= 8U;
+		}
+	}
+	if (can_tx_history[cid].config.enable_intr && can_tx_history[cid].status.thl_intr) {
+		flags |= 16U;
+	}
+	return flags;
 }
 
-bool can_register_mappin_io_RSCANnGTINTSTS_is_CFTIFm(CanChannelIdType cid)
+static void tx_interrupt_register(CanRegisterIoType io_type, uint32 address, CanChannelIdType first)
 {
-	CanBufferIdxType bid;
+	if (io_type == CanRegisterIo_Read) {
+		uint32 data = 0;
+		for (CanChannelIdType cid = first; cid < CAN_CHANNEL_NUM && cid < first + 4U; cid++) {
+			data |= can_tx_interrupt_status(cid) << (8U * (cid - first));
+		}
+		can_register_write_data32(address, data);
+	}
+}
 
-	for (bid = 0; bid < CAN_TXRX_CHANNEL_FIFO_NUM; bid++) {
-		if (can_txrx_fifo_control.buf[cid][bid].config.enable_tx_intr == FALSE) {
-			continue;
-		}
-		if (can_txrx_fifo_control.buf[cid][bid].status.tx_intr == TRUE) {
-			return TRUE;
-		}
-	}
-	return FALSE;
-}
-bool can_register_mappin_io_RSCANnGTINTSTS_is_TQIFm(CanChannelIdType cid)
-{
-	CanBufferIdxType bid;
-
-	for (bid = 0; bid < CAN_TXRX_CHANNEL_FIFO_NUM; bid++) {
-		if (can_tx_queue[cid].config.enable_intr == FALSE) {
-			continue;
-		}
-		if (can_tx_queue[cid].status.intr_req == TRUE) {
-			return TRUE;
-		}
-	}
-	return FALSE;
-}
-bool can_register_mappin_io_RSCANnGTINTSTS_is_THIFm(CanChannelIdType cid)
-{
-	if (can_tx_history[cid].config.enable_intr == FALSE) {
-		return FALSE;
-	}
-	if (can_tx_history[cid].status.thl_intr == TRUE) {
-		return FALSE;
-	}
-	return FALSE;
-}
 void can_register_mapping_io_RSCANnGTINTSTS0(CanRegisterIoType io_type, CanRegisterIoArgType *arg)
 {
-	uint32 data;
-
-	can_register_read_data32(CAN_REG_RSCANnGTINTSTS0, &data);
-	if (io_type == CanRegisterIo_Read) {
-		//0 TSIF0
-		CAN_REG_UPDATE_REG_BIT(can_register_mapping_io_RSCANnGTINTSTS_is_tx_intr(0), 0U, data);
-		//8 TSIF1
-		CAN_REG_UPDATE_REG_BIT(can_register_mapping_io_RSCANnGTINTSTS_is_tx_intr(1), 8U, data);
-		//16 TSIF2
-		CAN_REG_UPDATE_REG_BIT(can_register_mapping_io_RSCANnGTINTSTS_is_tx_intr(2), 16U, data);
-		//24 TSIF3
-		CAN_REG_UPDATE_REG_BIT(can_register_mapping_io_RSCANnGTINTSTS_is_tx_intr(3), 24U, data);
-
-		//3 CFTIF0
-		CAN_REG_UPDATE_REG_BIT(can_register_mappin_io_RSCANnGTINTSTS_is_CFTIFm(0), 3U, data);
-		//11 CFTIF1
-		CAN_REG_UPDATE_REG_BIT(can_register_mappin_io_RSCANnGTINTSTS_is_CFTIFm(1), 11U, data);
-		//19 CFTIF2
-		CAN_REG_UPDATE_REG_BIT(can_register_mappin_io_RSCANnGTINTSTS_is_CFTIFm(2), 19U, data);
-		//27 CFTIF3
-		CAN_REG_UPDATE_REG_BIT(can_register_mappin_io_RSCANnGTINTSTS_is_CFTIFm(3), 27U, data);
-
-		//2 TQIF0
-		CAN_REG_UPDATE_REG_BIT(can_register_mappin_io_RSCANnGTINTSTS_is_TQIFm(0), 2U, data);
-		//10 TQIF1
-		CAN_REG_UPDATE_REG_BIT(can_register_mappin_io_RSCANnGTINTSTS_is_TQIFm(1), 10U, data);
-		//18 TQIF2
-		CAN_REG_UPDATE_REG_BIT(can_register_mappin_io_RSCANnGTINTSTS_is_TQIFm(2), 18U, data);
-		//26 TQIF3
-		CAN_REG_UPDATE_REG_BIT(can_register_mappin_io_RSCANnGTINTSTS_is_TQIFm(3), 26U, data);
-
-
-		//4 THIF0
-		CAN_REG_UPDATE_REG_BIT(can_register_mappin_io_RSCANnGTINTSTS_is_THIFm(0), 4U, data);
-		//12 THIF1
-		CAN_REG_UPDATE_REG_BIT(can_register_mappin_io_RSCANnGTINTSTS_is_THIFm(1), 12U, data);
-		//20 THIF2
-		CAN_REG_UPDATE_REG_BIT(can_register_mappin_io_RSCANnGTINTSTS_is_THIFm(2), 20U, data);
-		//28 THIF3
-		CAN_REG_UPDATE_REG_BIT(can_register_mappin_io_RSCANnGTINTSTS_is_THIFm(3), 28U, data);
-
-		can_register_write_data32(CAN_REG_RSCANnGTINTSTS0, data);
-	}
-	else {
-		//nothing to do
-	}
-
-	return;
+	tx_interrupt_register(io_type, CAN_REG_RSCANnGTINTSTS0, 0);
 }
+
 void can_register_mapping_io_RSCANnGTINTSTS1(CanRegisterIoType io_type, CanRegisterIoArgType *arg)
 {
-	uint32 data;
-
-	can_register_read_data32(CAN_REG_RSCANnGTINTSTS1, &data);
-	if (io_type == CanRegisterIo_Read) {
-		//0 TSIF4
-		CAN_REG_UPDATE_REG_BIT(can_register_mapping_io_RSCANnGTINTSTS_is_tx_intr(4), 0U, data);
-		//8 TSIF5
-		CAN_REG_UPDATE_REG_BIT(can_register_mapping_io_RSCANnGTINTSTS_is_tx_intr(5), 8U, data);
-
-		//3 CFTIF4
-		CAN_REG_UPDATE_REG_BIT(can_register_mappin_io_RSCANnGTINTSTS_is_CFTIFm(4), 3U, data);
-		//11 CFTIF5
-		CAN_REG_UPDATE_REG_BIT(can_register_mappin_io_RSCANnGTINTSTS_is_CFTIFm(5), 11U, data);
-
-		//2 TQIF4
-		CAN_REG_UPDATE_REG_BIT(can_register_mappin_io_RSCANnGTINTSTS_is_TQIFm(4), 2U, data);
-		//10 TQIF5
-		CAN_REG_UPDATE_REG_BIT(can_register_mappin_io_RSCANnGTINTSTS_is_TQIFm(5), 10U, data);
-
-		//4 THIF4
-		CAN_REG_UPDATE_REG_BIT(can_register_mappin_io_RSCANnGTINTSTS_is_THIFm(4), 4U, data);
-		//12 THIF5
-		CAN_REG_UPDATE_REG_BIT(can_register_mappin_io_RSCANnGTINTSTS_is_THIFm(5), 12U, data);
-		can_register_write_data32(CAN_REG_RSCANnGTINTSTS1, data);
-	}
-	else {
-		//nothing to do
-	}
-
-	return;
+	tx_interrupt_register(io_type, CAN_REG_RSCANnGTINTSTS1, 4);
 }

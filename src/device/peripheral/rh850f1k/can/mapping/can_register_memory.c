@@ -39,18 +39,16 @@
  *
  *  $Id$
  */
+#include "can_state.h"
 #include "can_register_mapping.h"
 #include "can_register.h"
-#include "mpu_config.h"
-
-uint8 memory_data_CAN[MPU_ADDRESS_REGION_SIZE_INX_CAN];
 
 void can_register_read_data32(uint32 address, uint32 *data)
 {
 	uint32 off = address - RSCANn_base;
 	uint32 *tmp;
 
-	tmp = (uint32*)&memory_data_CAN[off];
+	tmp = (uint32*)&can_device_state()->region->data[off];
 	*data = *tmp;
 	return;
 }
@@ -59,7 +57,7 @@ void can_register_read_data16(uint32 address, uint16 *data)
 	uint32 off = address - RSCANn_base;
 	uint16 *tmp;
 
-	tmp = (uint16*)&memory_data_CAN[off];
+	tmp = (uint16*)&can_device_state()->region->data[off];
 	*data = *tmp;
 	return;
 }
@@ -68,7 +66,7 @@ void can_register_read_data8(uint32 address, uint8 *data)
 	uint32 off = address - RSCANn_base;
 	uint8 *tmp;
 
-	tmp = (uint8*)&memory_data_CAN[off];
+	tmp = (uint8*)&can_device_state()->region->data[off];
 	*data = *tmp;
 	return;
 }
@@ -78,7 +76,7 @@ void can_register_write_data32(uint32 address, uint32 data)
 	uint32 off = address - RSCANn_base;
 	uint32 *tmp;
 
-	tmp = (uint32*)&memory_data_CAN[off];
+	tmp = (uint32*)&can_device_state()->region->data[off];
 	*tmp = data;
 	return;
 }
@@ -87,7 +85,7 @@ void can_register_write_data16(uint32 address, uint16 data)
 	uint32 off = address - RSCANn_base;
 	uint16 *tmp;
 
-	tmp = (uint16*)&memory_data_CAN[off];
+	tmp = (uint16*)&can_device_state()->region->data[off];
 	*tmp = data;
 	return;
 }
@@ -96,7 +94,7 @@ void can_register_write_data8(uint32 address, uint8 data)
 	uint32 off = address - RSCANn_base;
 	uint8 *tmp;
 
-	tmp = (uint8*)&memory_data_CAN[off];
+	tmp = (uint8*)&can_device_state()->region->data[off];
 	*tmp = data;
 	return;
 }

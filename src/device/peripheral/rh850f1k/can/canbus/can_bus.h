@@ -45,8 +45,19 @@
 #include "can_types.h"
 #include "can_data.h"
 
+typedef enum {
+	CAN_STARTED,
+	CAN_SENT,
+	CAN_NO_ACK,
+	CAN_LOST,
+	CAN_CANCELLED,
+	CAN_RECEIVED
+} CanBusEventKind;
+
 typedef struct {
-	void (*init) (void);
+	void (*init)(void);
+	void (*destroy)(void);
+	bool (*configured)(CanChannelIdType cid);
 	struct {
 		bool (*is_arrived) (CanChannelIdType cid);
 		bool (*receive) (CanChannelIdType cid, CanDataType *data);
@@ -57,7 +68,7 @@ typedef struct {
 	} tx;
 } CanBusOperationType;
 
-extern CanBusOperationType can_bus_operation_impl_ros;
-extern CanBusOperationType can_bus_operation_impl_hako;
+extern const CanBusOperationType can_bus_operation_impl_ros;
+extern const CanBusOperationType can_bus_operation_impl_hako;
 
 #endif /* _CAN_BUS_H_ */

@@ -93,8 +93,6 @@ typedef struct {
 	uint32			channel_rx_rule_num[CAN_CHANNEL_NUM];
 } CanRxRuleNumType;					// RSCANnGAFLCFG0, RSCANnGAFLCFG1
 
-extern CanRxRuleNumType 	can_rx_number;
-extern CanRxRuleTableType	can_rx_rule_table;
 
 extern void can_rx_update_rule_table(void);
 

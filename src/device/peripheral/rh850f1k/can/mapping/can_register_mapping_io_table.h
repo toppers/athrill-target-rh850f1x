@@ -44,8 +44,8 @@
 
 #include "can_register_mapping_io.h"
 
-#define CAN_REGISTER_MAPPING_TABLE_NUM	41U
-extern CanRegisterMappingType can_reigster_mapping_table[CAN_REGISTER_MAPPING_TABLE_NUM];
+#define CAN_REGISTER_MAPPING_TABLE_NUM	43U
+extern const CanRegisterMappingType can_reigster_mapping_table[CAN_REGISTER_MAPPING_TABLE_NUM];
 
 
 #endif /* _CAN_REGISTER_MAPPING_IO_TABLE_H_ */

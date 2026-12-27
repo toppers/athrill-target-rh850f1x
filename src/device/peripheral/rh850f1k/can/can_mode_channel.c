@@ -39,6 +39,7 @@
  *
  *  $Id$
  */
+#include "can_state.h"
 #include "can_mode_global.h"
 #include "mapping/can_register_mapping_reset.h"
 

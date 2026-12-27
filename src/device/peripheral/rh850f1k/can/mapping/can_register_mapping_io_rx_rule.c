@@ -39,6 +39,7 @@
  *
  *  $Id$
  */
+#include "can_state.h"
 #include "can_register_mapping_io.h"
 #include "can_register.h"
 #include "can_register_mapping_reset.h"
@@ -98,6 +99,9 @@ void can_register_mapping_io_RSCANnGAFLECTR(CanRegisterIoType io_type, CanRegist
 		CAN_REG_UPDATE_MODEL_FLAG(data, 8U, can_rx_rule_table.ctrl.enable_write);
 		//AFLPN [4:0]
 		can_rx_rule_table.ctrl.page_number = CAN_REG_GET_MASK_DATA(data, 0x01FU);
+		if (can_rx_rule_table.ctrl.page_number >= CAN_RX_RULE_TABLE_PAGE_NUM) {
+			can_rx_rule_table.ctrl.enable_write = FALSE;
+		}
 	}
 }
 void can_register_mapping_io_RSCANnGAFLCFG0(CanRegisterIoType io_type, CanRegisterIoArgType *arg)
@@ -146,7 +150,7 @@ void can_register_mapping_io_RSCANnGAFLIDj(CanRegisterIoType io_type, CanRegiste
 		// nothing to do
 		// モデル側は参照のみで自発的な更新はしないためモデル情報を取得する必要はない
 	}
-	else { /* CanRegisterIo_Write */
+	else if (can_rx_rule_table.ctrl.enable_write) {
 		//モデルへの同期処理
 		can_register_read_data32(CAN_REG_GET_ALIGNED_ADDR(arg->address), &data);
 		// 31 GAFLIDE
@@ -166,7 +170,7 @@ void can_register_mapping_io_RSCANnGAFLMj(CanRegisterIoType io_type, CanRegister
 		// nothing to do
 		// モデル側は参照のみで自発的な更新はしないためモデル情報を取得する必要はない
 	}
-	else { /* CanRegisterIo_Write */
+	else if (can_rx_rule_table.ctrl.enable_write) {
 		//モデルへの同期処理
 		can_register_read_data32(CAN_REG_GET_ALIGNED_ADDR(arg->address), &data);
 		// 31 GAFLIDEM
@@ -186,7 +190,7 @@ void can_register_mapping_io_RSCANnGAFLP0j(CanRegisterIoType io_type, CanRegiste
 		// nothing to do
 		// モデル側は参照のみで自発的な更新はしないためモデル情報を取得する必要はない
 	}
-	else { /* CanRegisterIo_Write */
+	else if (can_rx_rule_table.ctrl.enable_write) {
 		//モデルへの同期処理
 		can_register_read_data32(CAN_REG_GET_ALIGNED_ADDR(arg->address), &data);
 		// 31 ～ 28 GAFLDLC [3:0]
@@ -209,7 +213,7 @@ void can_register_mapping_io_RSCANnGAFLP1j(CanRegisterIoType io_type, CanRegiste
 		// nothing to do
 		// モデル側は参照のみで自発的な更新はしないためモデル情報を取得する必要はない
 	}
-	else { /* CanRegisterIo_Write */
+	else if (can_rx_rule_table.ctrl.enable_write) {
 		//モデルへの同期処理
 		can_register_read_data32(CAN_REG_GET_ALIGNED_ADDR(arg->address), &data);
 		// 25 ～ 8 GAFLFDP[25:8]

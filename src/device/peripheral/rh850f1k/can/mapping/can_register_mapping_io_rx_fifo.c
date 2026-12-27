@@ -39,6 +39,7 @@
  *
  *  $Id$
  */
+#include "can_state.h"
 #include "can_register_mapping_io.h"
 #include "can_register.h"
 #include "can_fifo.h"
@@ -95,7 +96,7 @@ void can_register_mapping_io_RSCANnRFCCx(CanRegisterIoType io_type, CanRegisterI
 		can_register_read_data32(CAN_REG_GET_ALIGNED_ADDR(arg->address), &data);
 		//モデルへの同期処理
 		// 15 ～ 13 RFIGCV [2:0]
-		can_rx_fifo_control.fifo[index].config.intr_timing_cnt = CAN_REG_GET_MASK_DATA(data >> 13U, 0x3);
+		can_rx_fifo_control.fifo[index].config.intr_timing_cnt = CAN_REG_GET_MASK_DATA(data >> 13U, 0x7);
 		// 12 RFIM
 		CAN_REG_UPDATE_MODEL_FLAG(data, 12U, can_rx_fifo_control.fifo[index].config.enable_intr_everytime);
 		// 10 ～ 8 RFDC [2:0]

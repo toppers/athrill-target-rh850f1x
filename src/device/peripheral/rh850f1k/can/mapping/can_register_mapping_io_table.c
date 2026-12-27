@@ -43,7 +43,7 @@
 #include "can_config.h"
 #include "can_register_mapping_io_table.h"
 
-CanRegisterMappingType can_reigster_mapping_table[CAN_REGISTER_MAPPING_TABLE_NUM] = {
+const CanRegisterMappingType can_reigster_mapping_table[CAN_REGISTER_MAPPING_TABLE_NUM] = {
 		/*
 		 * チャネル関連レジスタ
 		 */
@@ -110,8 +110,10 @@ CanRegisterMappingType can_reigster_mapping_table[CAN_REGISTER_MAPPING_TABLE_NUM
 		/*
 		 * 送信バッファステータス関連レジスタ
 		 */
-		{ (RSCANn_base + 0x0350), 4U, (4U * CAN_TX_BUFFER_FLAG_NUM), can_register_mapping_io_RSCANnTMTRSTSy },
-		{ (RSCANn_base + 0x0370), 4U, (4U * CAN_TX_BUFFER_FLAG_NUM), can_register_mapping_io_RSCANnTMTCSTSy },
+		{ (RSCANn_base + 0x0350), 4U, 4U * CAN_TX_BUFFER_FLAG_NUM, can_register_mapping_io_tx_status },
+		{ (RSCANn_base + 0x0360), 4U, 4U * CAN_TX_BUFFER_FLAG_NUM, can_register_mapping_io_tx_status },
+		{ (RSCANn_base + 0x0370), 4U, 4U * CAN_TX_BUFFER_FLAG_NUM, can_register_mapping_io_tx_status },
+		{ (RSCANn_base + 0x0380), 4U, 4U * CAN_TX_BUFFER_FLAG_NUM, can_register_mapping_io_tx_status },
 
 		/*
 		 * 送信キュー関連レジスタ

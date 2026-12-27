@@ -63,6 +63,10 @@ typedef struct {
 	CanChannelIdType	cid;
 	ChannelModeType 	mode;
 	ChannelModeCommType	comm_mode;
+	uint32 control;
+	uint16 errors;
+	uint8 tec;
+	uint8 rec;
 	struct {
 		bool	stop;			// CSLPR
 		uint8	select_mode;	// CHMDC[1:0]

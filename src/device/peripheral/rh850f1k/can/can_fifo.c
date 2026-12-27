@@ -39,6 +39,7 @@
  *
  *  $Id$
  */
+#include "can_state.h"
 #include "can_fifo.h"
 
 
@@ -54,8 +55,6 @@ static const uint32 can_fifo_quelen[CAN_RXFIFO_QUEUE_ID_NUM] = {
 	CAN_RX_FIFO_QUEUE_MAX,
 };
 
-CanRxFifoControlType can_rx_fifo_control;
-CanTxRxFifoControlType can_txrx_fifo_control;
 
 #define INTR_TIMING_CNT_MAX		7U
 typedef struct {
@@ -97,6 +96,7 @@ Std_ReturnType can_rxfifo_put_rxdata(CanChannelIdType cid, CanBufferIdType rxfif
 	}
 
 	if (fifo->fifo_control.count >= can_fifo_quelen[fifo->config.quelen]) {
+		can_device_state()->msg_lost = TRUE;
 		fifo->status.rx_lost = TRUE;
 		return STD_E_LIMIT;
 	}
@@ -185,15 +185,14 @@ Std_ReturnType can_txrxfifo_put_rxdata(CanChannelIdType cid, CanBufferIdxType tx
 	CanFifoRxInterruptParamType param;
 
 	if (fifo->config.mode == CAN_TXRX_FIFO_MODE_TX) {
-		printf("ERROR: can_txrxfifo_put_rxdata():invalid fifo_mode TX\n");
 		return STD_E_PERM;
 	}
 	if (fifo->config.enable_fifo == FALSE) {
-		printf("ERROR: can_txrxfifo_put_rxdata():fifo is not enabled\n");
 		return STD_E_PERM;
 	}
 
 	if (fifo->fifo_control.count >= can_fifo_quelen[fifo->config.quelen]) {
+		can_device_state()->msg_lost = TRUE;
 		fifo->status.txrx_lost = TRUE;
 		return STD_E_LIMIT;
 	}
@@ -283,6 +282,7 @@ Std_ReturnType can_txrxfifo_put_txdata(CanChannelIdType cid, CanBufferIdxType tx
 	}
 
 	if (fifo->fifo_control.count >= can_fifo_quelen[fifo->config.quelen]) {
+		can_device_state()->msg_lost = TRUE;
 		fifo->status.txrx_lost = TRUE;
 		return STD_E_LIMIT;
 	}
@@ -302,35 +302,6 @@ Std_ReturnType can_txrxfifo_put_txdata(CanChannelIdType cid, CanBufferIdxType tx
 	}
 	fifo->status.txrx_empty = FALSE;
 
-	return STD_E_OK;
-}
-
-Std_ReturnType can_txrxfifo_get_txdata(CanChannelIdType cid, CanBufferIdxType txrxfifo_id, CanDataType *txdata)
-{
-	CanTxRxFifoBufferType *fifo = &can_txrx_fifo_control.buf[cid][txrxfifo_id];
-
-	if (fifo->config.mode != CAN_TXRX_FIFO_MODE_TX) {
-		return STD_E_PERM;
-	}
-	if (fifo->config.enable_fifo == FALSE) {
-		return STD_E_PERM;
-	}
-	if (fifo->fifo_control.count == 0) {
-		return STD_E_NOENT;
-	}
-
-	can_txbuffer_ref_data(&fifo->buffer.tx[fifo->fifo_control.roff], txdata);
-	fifo->fifo_control.count--;
-	fifo->fifo_control.roff++;
-	if (fifo->fifo_control.roff >= can_fifo_quelen[fifo->config.quelen]) {
-		fifo->fifo_control.roff = 0U;
-	}
-	/*
-	 * status
-	 */
-	if (fifo->fifo_control.count < can_fifo_quelen[fifo->config.quelen]) {
-		fifo->status.txrx_full = FALSE;
-	}
 	return STD_E_OK;
 }
 
@@ -356,17 +327,21 @@ Std_ReturnType can_txrxfifo_notify_txdone(CanChannelIdType cid, CanBufferIdxType
 	CanTxRxFifoBufferType *fifo = &can_txrx_fifo_control.buf[cid][txrxfifo_id];
 
 	//CFTXIF フラグ
+	if (!fifo->config.enable_fifo || fifo->fifo_control.count == 0) {
+		return STD_E_NOENT;
+	}
+	fifo->fifo_control.count--;
+	fifo->fifo_control.roff++;
+	if (fifo->fifo_control.roff >= can_fifo_quelen[fifo->config.quelen]) {
+		fifo->fifo_control.roff = 0;
+	}
+	fifo->status.txrx_full = FALSE;
 	if (fifo->config.enable_intr_everytime == TRUE) {
 		fifo->status.tx_intr = TRUE;
 	}
 	else if (fifo->fifo_control.count <= 0) {
 		fifo->status.tx_intr = TRUE;
 	}
-	//CFEが0
-	if (fifo->config.enable_fifo == FALSE) {
-		CAN_FIFO_CLEAR(&fifo->fifo_control);
-	}
-
 	//CFEMP フラグ
 	//すべてのメッセージを送信したとき
 	if (fifo->fifo_control.count <= 0) {

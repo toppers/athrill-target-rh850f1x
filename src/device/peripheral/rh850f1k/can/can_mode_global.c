@@ -39,6 +39,7 @@
  *
  *  $Id$
  */
+#include "can_state.h"
 #include "can_mode_global.h"
 #include "mapping/can_register_mapping_reset.h"
 
@@ -48,7 +49,6 @@ static void can_mode_global_event_set_run(CanModeGlobalType *gmode);
 static void can_mode_global_event_set_reset(CanModeGlobalType *gmode);
 static void can_mode_global_event_set_test(CanModeGlobalType *gmode);
 
-CanModeGlobalType can_mode_global;
 
 static void can_mode_globa_reset(void)
 {
@@ -194,4 +194,9 @@ static void can_mode_global_event_set_test(CanModeGlobalType *gmode)
 		break;
 	}
 	return;
+}
+
+bool can_mode_global_is_msglost(void)
+{
+	return can_device_state()->msg_lost;
 }

@@ -64,7 +64,6 @@ typedef struct {
 		/* not supported TSP[3:0] */
 		/* not supported TMTSCE */
 		/* not supported EEFE */
-		/* not supported DCS */
 		/* not supported MME */
 		/* not supported DRE */
 		bool enable_dlc_check;		// DCE
@@ -101,27 +100,6 @@ typedef enum {
 extern void can_mode_global_event(CanModeGlobalType *gmode, CanModeGlobalEventType event);
 extern void can_mode_global_channel_event(CanModeGlobalType *gmode, CanModeGlobalEventType event);
 
-extern CanModeGlobalType can_mode_global;
-#include "can_fifo.h"
-static inline bool can_mode_global_is_msglost(void)
-{
-	CanChannelIdType cid;
-	uint32 bid;
-	uint32 x;
-
-	for (cid = 0; cid < CAN_CHANNEL_NUM; cid++) {
-		for (bid = 0; bid < CAN_TXRX_CHANNEL_FIFO_NUM; bid++) {
-			if (can_txrx_fifo_control.buf[cid][bid].status.txrx_lost == TRUE) {
-				return TRUE;
-			}
-		}
-	}
-	for (x = 0; x < CAN_RX_FIFO_NUM; x++) {
-		if (can_rx_fifo_control.fifo[x].status.rx_lost == TRUE) {
-			return TRUE;
-		}
-	}
-	return FALSE;
-}
+extern bool can_mode_global_is_msglost(void);
 
 #endif /* _CAN_MODE_GLOBAL_H_ */

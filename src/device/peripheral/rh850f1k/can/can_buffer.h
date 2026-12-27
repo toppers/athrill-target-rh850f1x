@@ -108,12 +108,11 @@ static inline void can_rxbuffer_ref_data(CanRxBufferType *bufferp, CanDataType *
 
 typedef struct {
 	struct {
-						/* not supported TMOM */
-						/* not supported TMTAR */
+		bool	one_shot;	// TMOM
+		bool	abort;		// TMTAR
 		bool 	req_tx;	// TMTR
 	} ctrl; 			// RSCANnTMCp
 	struct {
-						/* not supported TMTARM */
 		bool 	req_tx;	// TMTRM
 		uint8	result;	// TMTRF[1:0]
 		bool	sending; // TMTSTS
@@ -121,7 +120,7 @@ typedef struct {
 	struct {
 		bool	ide;	// TMIDE, CFIDE
 		bool	rtr;	// TMRTR, CFRTR
-						/* not supported THLEN */
+		bool	history;	// THLEN
 		uint32	id;		// TMID [28:0], CFID [28:0]
 	} id;				// RSCANnTMIDp, RSCANnCFIDk
 	struct {
@@ -135,6 +134,7 @@ typedef struct {
 
 static inline void can_txbuffer_set_data(CanTxBufferType *bufferp, CanDataType *txdata)
 {
+	bufferp->id.history = txdata->history;
 	bufferp->id.id = txdata->id;
 	bufferp->id.ide = txdata->ide;
 	bufferp->id.rtr = txdata->rtr;
@@ -145,6 +145,7 @@ static inline void can_txbuffer_set_data(CanTxBufferType *bufferp, CanDataType *
 }
 static inline void can_txbuffer_ref_data(CanTxBufferType *bufferp, CanDataType *txdata)
 {
+	txdata->history = bufferp->id.history;
 	txdata->id = bufferp->id.id;
 	txdata->ide = bufferp->id.ide;
 	txdata->rtr = bufferp->id.rtr;
@@ -168,12 +169,6 @@ extern Std_ReturnType can_rxbuffer_put_rxdata(CanChannelIdType cid, CanBufferIdT
 extern Std_ReturnType can_rxbuffer_get_rxdata(CanChannelIdType cid, CanBufferIdType rxbuffer_id, CanDataType *rxdata);
 
 extern Std_ReturnType can_txbuffer_put_txdata(CanChannelIdType cid, CanBufferIdxType bufno, CanDataType *txdata);
-extern Std_ReturnType can_txbuffer_get_txdata(CanChannelIdType cid, CanBufferIdxType bufno, CanDataType *txdata);
 extern Std_ReturnType can_txbuffer_peek_txdata(CanChannelIdType cid, CanBufferIdxType bufno, CanDataType *txdata);
-extern Std_ReturnType can_txbuffer_notify_txdone(CanChannelIdType cid, CanBufferIdxType bufno);
-
-
-extern CanRxBufferControlType can_rx_buffer_control;
-extern CanTxBufferControlType can_tx_buffer_control;
 
 #endif /* _CAN_BUFFER_H_ */

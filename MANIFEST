@@ -15,6 +15,9 @@ README.md
 test/README.md
 test/argument_parser_test.c
 test/console.cpp
+test/can/bus.yaml
+test/can/can_node.c
+test/can/test_can.c
 test/exdev_test_abi.h
 test/exdev_test_device.c
 test/machines.py
@@ -106,6 +109,8 @@ src/device/peripheral/rh850f1k/can/can_mode_global.h
 src/device/peripheral/rh850f1k/can/can_rule.h
 src/device/peripheral/rh850f1k/can/can_rx.c
 src/device/peripheral/rh850f1k/can/can_rx.h
+src/device/peripheral/rh850f1k/can/can_state.c
+src/device/peripheral/rh850f1k/can/can_state.h
 src/device/peripheral/rh850f1k/can/can_tx.c
 src/device/peripheral/rh850f1k/can/can_tx.h
 src/device/peripheral/rh850f1k/can/can_tx_history.c
@@ -114,6 +119,7 @@ src/device/peripheral/rh850f1k/can/can_tx_queue.c
 src/device/peripheral/rh850f1k/can/can_tx_queue.h
 src/device/peripheral/rh850f1k/can/can_types.h
 src/device/peripheral/rh850f1k/can/canbus/can_bus.h
+src/device/peripheral/rh850f1k/can/canbus/can_bus_impl_device_bus.c
 src/device/peripheral/rh850f1k/can/canbus/can_bus_impl_ros.c
 src/device/peripheral/rh850f1k/can/canbus/can_bus_impl_hako.c
 src/device/peripheral/rh850f1k/can/mapping/can_register.h

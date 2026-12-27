@@ -7,23 +7,8 @@
 #include "can_msgs/pdu_ctype_HakoCan.h"
 #include <string.h>
 
-static char* hako_asset_name = NULL;
-static char* hako_robot_name = NULL;
-
-static void can_bus_operation_impl_hako_init(void);
-static bool can_bus_operation_impl_hako_rx_is_arrived(CanChannelIdType cid);
-static bool can_bus_operation_impl_hako_rx_receive(CanChannelIdType cid, CanDataType *data);
-static Std_ReturnType can_bus_operation_impl_hako_tx_start_send(CanChannelIdType cid, CanDataType *data);
-static bool can_bus_operation_impl_hako_tx_is_done(CanChannelIdType cid);
-
-CanBusOperationType can_bus_operation_impl_hako = {
-	.init = can_bus_operation_impl_hako_init,
-	.rx.is_arrived = can_bus_operation_impl_hako_rx_is_arrived,
-	.rx.receive = can_bus_operation_impl_hako_rx_receive,
-	.tx.start_send = can_bus_operation_impl_hako_tx_start_send,
-	.tx.is_done = can_bus_operation_impl_hako_tx_is_done,
-};
-static 	uint32 rx_queue_max = 256U;
+#include "can_state.h"
+#include <stdlib.h>
 
 typedef struct {
 	uint32 count;
@@ -32,7 +17,54 @@ typedef struct {
 	CanDataType  *bufferp;
 } CanBusRosRxBufferType;
 
-static CanBusRosRxBufferType can_bus_hako_rx_buffer[CAN_CHANNEL_NUM];
+typedef struct {
+	int					pdu_channel;
+	CanChannelIdType 	cid;
+	uint32				ide;
+	uint32				rtr;
+	uint32				dlc;
+	uint32				canid;
+} CanBusHakoTopicType;
+
+typedef struct {
+	uint32 rx_queue_max;
+	CanBusRosRxBufferType can_bus_hako_rx_buffer[CAN_CHANNEL_NUM];
+	CanBusHakoTopicType *can_bus_hako_pub_topic;
+	CanBusHakoTopicType *can_bus_hako_sub_topic;
+	char* hako_asset_name;
+	char* hako_robot_name;
+	uint32 hako_pub_req_num;
+	uint32 hako_sub_req_num;
+} LegacyState;
+
+#define legacy_data ((LegacyState *)can_device_state()->legacy_state)
+#define rx_queue_max (legacy_data->rx_queue_max)
+#define can_bus_hako_rx_buffer (legacy_data->can_bus_hako_rx_buffer)
+#define can_bus_hako_pub_topic (legacy_data->can_bus_hako_pub_topic)
+#define can_bus_hako_sub_topic (legacy_data->can_bus_hako_sub_topic)
+#define hako_asset_name (legacy_data->hako_asset_name)
+#define hako_robot_name (legacy_data->hako_robot_name)
+#define hako_pub_req_num (legacy_data->hako_pub_req_num)
+#define hako_sub_req_num (legacy_data->hako_sub_req_num)
+
+static void destroy(void);
+static bool configured(CanChannelIdType cid);
+static void can_bus_operation_impl_hako_init(void);
+static bool can_bus_operation_impl_hako_rx_is_arrived(CanChannelIdType cid);
+static bool can_bus_operation_impl_hako_rx_receive(CanChannelIdType cid, CanDataType *data);
+static Std_ReturnType can_bus_operation_impl_hako_tx_start_send(CanChannelIdType cid, CanDataType *data);
+static bool can_bus_operation_impl_hako_tx_is_done(CanChannelIdType cid);
+
+const CanBusOperationType can_bus_operation_impl_hako = {
+	.destroy = destroy,
+	.configured = configured,
+	.init = can_bus_operation_impl_hako_init,
+	.rx.is_arrived = can_bus_operation_impl_hako_rx_is_arrived,
+	.rx.receive = can_bus_operation_impl_hako_rx_receive,
+	.tx.start_send = can_bus_operation_impl_hako_tx_start_send,
+	.tx.is_done = can_bus_operation_impl_hako_tx_is_done,
+};
+
 static void can_bus_hako_rx_buffer_init(void)
 {
 	CanChannelIdType cid;
@@ -80,34 +112,17 @@ static bool can_bus_hako_rx_buffer_get(CanChannelIdType cid, CanDataType *data)
 	return TRUE;
 }
 
-
 typedef enum {
 	HakoTopicType_PUB = 0,
 	HakoTopicType_SUB
 } HakoTopicType;
-
-static uint32 hako_pub_req_num = 0;
-
-static uint32 hako_sub_req_num = 0;
-
-typedef struct {
-	int					pdu_channel;
-	CanChannelIdType 	cid;
-	uint32				ide;
-	uint32				rtr;
-	uint32				dlc;
-	uint32				canid;
-} CanBusHakoTopicType;
-
-static CanBusHakoTopicType *can_bus_hako_pub_topic;
-static CanBusHakoTopicType *can_bus_hako_sub_topic;
 
 static void device_parse_can_config(HakoTopicType type, const char* fmt_num, const char* fmt_topic)
 {
 	uint32 i;
 	uint32 param_num;
 	Std_ReturnType err;
-	static char parameter[4096];
+	char parameter[4096];
 	char *param_value;
 
 	err = cpuemu_get_devcfg_value(fmt_num, &param_num);
@@ -169,10 +184,18 @@ static void device_parse_can_config(HakoTopicType type, const char* fmt_num, con
 
 static void can_bus_operation_impl_hako_init(void)
 {
+	can_device_state()->legacy_state = calloc(1, sizeof(LegacyState));
+	if (can_device_state()->legacy_state == NULL) {
+		return;
+	}
+	rx_queue_max = 256U;
 	(void)cpuemu_get_devcfg_string("DEBUG_FUNC_HAKO_ASSET_NAME", &hako_asset_name);
 	(void)cpuemu_get_devcfg_string("DEBUG_FUNC_HAKO_ROBOT_NAME", &hako_robot_name);
 
-	(void)cpuemu_get_devcfg_value("DEBUG_FUNC_CAN_RX_QUEUE_SIZE ", &rx_queue_max);
+	(void)cpuemu_get_devcfg_value("DEBUG_FUNC_CAN_RX_QUEUE_SIZE", &rx_queue_max);
+	if (!rx_queue_max) {
+		rx_queue_max = 256U;
+	}
 	can_bus_hako_rx_buffer_init();
 
 	device_parse_can_config(HakoTopicType_PUB, "DEBUG_FUNC_HAKO_PUB_NUM", "DEBUG_FUNC_HAKO_PUB_%d");
@@ -197,7 +220,7 @@ static bool can_bus_operation_impl_hako_rx_is_arrived(CanChannelIdType cid)
 			}
 			Hako_HakoCan can_msg;
 			if (hakoniwa_asset_read_pdu(hako_asset_name, hako_robot_name, can_bus_hako_sub_topic[i].pdu_channel, (char *)&can_msg, sizeof(Hako_HakoCan)) == 0) {
-				CanDataType data;
+				CanDataType data = {0};
 				data.rtr = can_msg.head.rtr;
 				data.ide = can_msg.head.ide;
 				data.dlc = can_msg.head.dlc;
@@ -268,5 +291,27 @@ static bool can_bus_operation_impl_hako_tx_is_done(CanChannelIdType cid)
 	return TRUE;
 }
 
+static bool configured(CanChannelIdType cid)
+{
+	for (uint32 i = 0; i < hako_pub_req_num; i++) {
+		if (can_bus_hako_pub_topic[i].cid == cid) {
+			return TRUE;
+		}
+	}
+	for (uint32 i = 0; i < hako_sub_req_num; i++) {
+		if (can_bus_hako_sub_topic[i].cid == cid) {
+			return TRUE;
+		}
+	}
+	return FALSE;
+}
 
-
+static void destroy(void)
+{
+	for (CanChannelIdType cid = 0; cid < CAN_CHANNEL_NUM; cid++) {
+		free(can_bus_hako_rx_buffer[cid].bufferp);
+	}
+	free(can_bus_hako_pub_topic);
+	free(can_bus_hako_sub_topic);
+	free(legacy_data);
+}

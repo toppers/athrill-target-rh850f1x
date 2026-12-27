@@ -71,11 +71,8 @@ typedef struct {
 	CanTxQueueControlType	control;
 } CanTxQueueType;
 
-extern CanTxQueueType can_tx_queue[CAN_CHANNEL_NUM];
-
 extern Std_ReturnType can_txque_peek_txdata(CanChannelIdType cid, CanBufferIdxType txbufno, CanDataType *txdata);
 extern void can_txque_put_txdata(CanChannelIdType cid);
-extern Std_ReturnType can_txque_get_txdata(CanChannelIdType cid, CanBufferIdxType txbufno, CanDataType *txdata);
 extern Std_ReturnType can_txque_notify_txdone(CanChannelIdType cid, CanBufferIdxType txbufno);
 
 #endif /* _CAN_TX_QUEUE_H_ */

@@ -39,21 +39,14 @@
  *
  *  $Id$
  */
+#include "can_state.h"
 #include "can_rx.h"
 #include "can_buffer.h"
 #include "can_fifo.h"
 
 
-CanRxRuleNumType 	can_rx_number;
-CanRxRuleTableType	can_rx_rule_table;
 
 typedef struct {
-	uint32			rule_num;
-	CanRxRuleType	*rule[CAN_RX_RULE_TABLE_PAGE_NUM * CAN_RX_PAGE_RULE_NUM];
-} CanRxChannelRuleType;
-
-typedef struct {
-	CanRxRuleTableType	*rule_table;
 	CanChannelIdType	cid;
 	CanRxRuleType 		*rule;
 	CanDataType 		*received_data;
@@ -75,18 +68,6 @@ static void can_rx_proc_filter_dlc(CanRxProcDataType *proc_data);
  */
 static void can_rx_proc_routing(CanRxProcDataType *proc_data);
 
-static CanRxChannelRuleType can_rx_channel_rule[CAN_CHANNEL_NUM];
-static CanBusOperationType *canbus_rx_operation;
-static CanModeGlobalType *can_rx_mode_global;
-
-void can_rx_init(CanBusOperationType *canbus_op)
-{
-	can_rx_mode_global = &can_mode_global;
-	canbus_rx_operation = canbus_op;
-
-	can_rx_update_rule_table();
-	return;
-}
 void can_rx_update_rule_table(void)
 {
 	uint32 rid;
@@ -94,51 +75,36 @@ void can_rx_update_rule_table(void)
 	uint32 count;
 	rid = 0;
 	for (cid = 0; cid < CAN_CHANNEL_NUM; cid++) {
-		can_rx_channel_rule[cid].rule_num = can_rx_number.channel_rx_rule_num[cid];
-		for (count = 0; count < can_rx_channel_rule[cid].rule_num; count++) {
+		can_device_state()->rules[cid].rule_num = can_rx_number.channel_rx_rule_num[cid];
+		for (count = 0; count < can_device_state()->rules[cid].rule_num; count++) {
+			if (rid >= CAN_RX_UNIT_RULE_MAX) {
+				can_device_state()->rules[cid].rule_num = count;
+				break;
+			}
 			uint32 pid = CAN_RX_GET_PAGEID(rid);
 			uint32 pidx = CAN_RX_GET_PAGEIDX(rid);
-			can_rx_channel_rule[cid].rule[count] = &can_rx_rule_table.page[pid].rule[pidx];
+			can_device_state()->rules[cid].rule[count] = &can_rx_rule_table.page[pid].rule[pidx];
 			rid++;
 		}
 	}
 }
 
-void can_rx_proc(void)
+void can_rx_deliver(CanChannelIdType cid, CanDataType *data)
 {
-	uint32 cid;
-	uint32 count;
-	CanRxProcDataType proc_data;
-	CanDataType data;
-
-	if (can_rx_mode_global->mode != GlobalMode_RUN) {
+	CanRxProcDataType proc_data = { .cid = cid, .received_data = data };
+	CanModeChannelType *channel = &can_mode_global.channel[cid];
+	if (can_mode_global.mode != GlobalMode_RUN || channel->mode != ChannelMode_COMM) {
 		return;
 	}
-
-	proc_data.rule_table = &can_rx_rule_table;
-	for (cid = 0; cid < CAN_CHANNEL_NUM; cid++) {
-		if (canbus_rx_operation->rx.is_arrived(cid) == FALSE) {
-			continue;
-		}
-
-		if (can_rx_mode_global->channel[cid].mode != ChannelMode_COMM) {
-			continue;
-		}
-		can_mode_channel_event(&can_rx_mode_global->channel[cid], CanModeChannelEvent_COMM_RX_START);
-		if (can_rx_mode_global->channel[cid].comm_mode != ChannelModeComm_RX) {
-			continue;
-		}
-
-		(void)canbus_rx_operation->rx.receive(cid, &data);
-		proc_data.received_data = &data;
-		proc_data.cid = cid;
-		for (count = 0; count < can_rx_channel_rule[cid].rule_num; count++) {
-			proc_data.rule = can_rx_channel_rule[cid].rule[count];
-			can_rx_proc_one(&proc_data);
-		}
-		can_mode_channel_event(&can_rx_mode_global->channel[cid], CanModeChannelEvent_COMM_RX_DONE);
+	if (channel->rec > 0) {
+		channel->rec--;
 	}
-	return;
+	can_mode_channel_event(channel, CanModeChannelEvent_COMM_RX_START);
+	for (uint32 count = 0; count < can_device_state()->rules[cid].rule_num; count++) {
+		proc_data.rule = can_device_state()->rules[cid].rule[count];
+		can_rx_proc_one(&proc_data);
+	}
+	can_mode_channel_event(channel, CanModeChannelEvent_COMM_RX_DONE);
 }
 
 /********************************************************
@@ -197,12 +163,12 @@ static void can_rx_proc_filter_acceptance(CanRxProcDataType *proc_data)
 }
 static void can_rx_proc_filter_dlc(CanRxProcDataType *proc_data)
 {
-	if (can_rx_mode_global->config.enable_dlc_check == FALSE) {
+	if (can_mode_global.config.enable_dlc_check == FALSE) {
 		proc_data->filter_dlc = TRUE;
 	}
 	else if (proc_data->rule->filter_buffer.dlc != 0) {
 		if (proc_data->received_data->dlc < proc_data->rule->filter_buffer.dlc) {
-			can_rx_mode_global->status.dlc_error = TRUE;
+			can_mode_global.status.dlc_error = TRUE;
 			proc_data->filter_dlc = FALSE;
 		}
 		else {

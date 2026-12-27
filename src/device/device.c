@@ -101,10 +101,7 @@ static void destroy_devices(void *context)
 	Rh850DeviceStateType *device = context;
 	device_destroy_intc(&device->intc);
 	dbg_serial_destroy(&device->debugger);
-	if (device->enable_can) {
-		device_destroy_can();
-		device->enable_can = 0;
-	}
+	device_destroy_can();
 }
 
 #ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
@@ -190,11 +187,10 @@ void device_init(CpuType *cpu, DeviceClockType *dev_clock)
 	}
 
 	cpuemu_get_devcfg_value("DEBUG_FUNC_ENABLE_CAN", &device->enable_can);
-#ifdef	OS_LINUX
-	if (device->enable_can != 0) {
-		device_init_can(&mpu_address_map.map[MPU_ADDRESS_REGION_INX_CAN]);
+	device_init_can(&mpu_address_map.map[MPU_ADDRESS_REGION_INX_CAN]);
+	if (device->failed) {
+		return;
 	}
-#endif
 #ifdef SERIAL_FIFO_ENABLE
 	if (device->process) {
 		athrill_device_init_serial_fifo();
@@ -213,8 +209,8 @@ void device_reset(CpuType *cpu, DeviceClockType *dev_clock)
 {
 	/*
 	 * Called by the core's cpuemu_reset() (Hakoniwa reset).  Reset only the
-	 * emulated state; the serial TCP server, CAN, serial FIFO and external
-	 * devices opened by device_init() live for the whole machine.
+	 * emulated state; the serial TCP server, CAN transports, serial FIFO and
+	 * external devices opened by device_init() live for the whole machine.
 	 */
 	dev_clock->clock = 0;
 	dev_clock->intclock = 0;
@@ -235,6 +231,7 @@ void device_reset(CpuType *cpu, DeviceClockType *dev_clock)
 	/* device_init_serial() clears the per-channel operations. */
 	device_init_serial(&mpu_address_map.map[MPU_ADDRESS_REGION_INX_SERIAL]);
 	device_ex_serial_register_ops(1U, &device->serial.ch1_ops);
+	device_reset_can();
 	return;
 }
 
@@ -261,13 +258,11 @@ void device_supply_clock(DeviceClockType *dev_clock)
 	device_supply_clock_serial(dev_clock);
 	CPUEMU_DEV_SERIAL_PROF_END();
 
-#ifdef	OS_LINUX	/* Windows not supported*/
 	if (device->enable_can != 0) {
 		CPUEMU_DEV_SERIAL_PROF_START();
 		device_supply_clock_can(dev_clock);
 		CPUEMU_DEV_SERIAL_PROF_END();
 	}
-#endif
 #ifdef SERIAL_FIFO_ENABLE
 	CPUEMU_DEV_INTR_PROF_START();
 	if (device->process) {

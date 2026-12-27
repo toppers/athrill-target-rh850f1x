@@ -45,6 +45,7 @@
 #include "can_types.h"
 
 typedef struct {
+	bool history;
 	bool 	ide;	//false:standard, true:extend
 	bool 	rtr;	//false:data frame, true:remote frame
 	uint8	dlc;

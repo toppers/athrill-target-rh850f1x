@@ -74,7 +74,6 @@ typedef struct {
 } CanTxHistoryType;
 
 
-extern CanTxHistoryType can_tx_history[CAN_CHANNEL_NUM];
 
 extern Std_ReturnType can_txhl_put_thldata(CanChannelIdType cid, CanTxHistoryDataType *thldata);
 extern Std_ReturnType can_txhl_next_thldata(CanChannelIdType cid);

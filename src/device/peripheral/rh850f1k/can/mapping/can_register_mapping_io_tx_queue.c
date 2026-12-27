@@ -39,6 +39,7 @@
  *
  *  $Id$
  */
+#include "can_state.h"
 #include "can_register_mapping_io.h"
 #include "can_register.h"
 #include "can_buffer.h"
@@ -73,6 +74,11 @@ void can_register_mapping_io_RSCANnTXQCCm(CanRegisterIoType io_type, CanRegister
 		CAN_REG_UPDATE_MODEL_FLAG(data, 13U, can_tx_queue[index].config.intr_factor);
 		CAN_REG_UPDATE_MODEL_FLAG(data, 12U, can_tx_queue[index].config.enable_intr);
 		CAN_REG_UPDATE_MODEL_FLAG(data, 0U, can_tx_queue[index].config.enable_queue);
+		if (!can_tx_queue[index].config.enable_queue) {
+			can_tx_queue[index].control = (CanTxQueueControlType){0};
+			can_tx_queue[index].status.is_empty = TRUE;
+			can_tx_queue[index].status.is_full = FALSE;
+		}
 		//11 ～ 8 TXQDC [3:0]
 		can_tx_queue[index].config.quelen = CAN_REG_GET_MASK_DATA(data >> 8U, 0xF);
 	}
@@ -85,6 +91,7 @@ void can_register_mapping_io_RSCANnTXQSTSm(CanRegisterIoType io_type, CanRegiste
 	uint32 index = CAN_REG_GROUP_INDEX(arg->address, CAN_REG_RSCANnTXQSTSm(0), 4U);
 
 	if (io_type == CanRegisterIo_Read) {
+		data = can_tx_queue[index].control.reqbufnum << 8U;
 		CAN_REG_UPDATE_REG_BIT(can_tx_queue[index].status.intr_req, 2U, data);
 		CAN_REG_UPDATE_REG_BIT(can_tx_queue[index].status.is_full, 1U, data);
 		CAN_REG_UPDATE_REG_BIT(can_tx_queue[index].status.is_empty, 0U, data);

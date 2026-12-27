@@ -61,6 +61,30 @@ build/athrill3 --max-delay-usec 10 \
 
 For another target’s `athrill3`, insert `--cpu build/athrill-cpu-rh850f1x.so` after the RH850 group’s `--machine`. Build the host and modules from the same core checkout. The RH850 console uses RLIN31. Use `--console stdio` for one keyboard or `--console tcp` with `--console-port PORT` before the first group. Each machine’s log records its final clock. External device plugins, FIFO files, the legacy serial TCP server and GDB require a single process run without `--machine`.
 
+### CAN between machines
+
+`-DRH850_ENABLE_DEVICE_BUS_CAN=ON -DATHRILL_DEVICE_DIR=<athrill-device>` connects RS-CAN to the CAN bus of [athrill-device](https://github.com/hakoniwalab/athrill-device), which also builds `athrill_device_bus.so`. Neither the Hakoniwa core nor mROS is needed. The device configuration of each machine names the bus of a channel.
+
+```text
+DEVICE_CPU_FREQ         160
+DEBUG_FUNC_ENABLE_CAN   1
+DEVICE_CONFIG_CAN0_BUS  can0
+```
+
+`buses.json` defines the buses. No file lists the frames; the receive rules of each program decide what it takes.
+
+```json
+{ "buses": [ { "name": "can0", "type": "can", "cycle_us": 40, "delay_us": 0 } ] }
+```
+
+```sh
+build/athrill3 --device-bus athrill_device_bus.so --max-delay-usec 40 --bus-config buses.json \
+  --machine -c1 -m memory.txt -d ecu1.txt -t1600000000 --console-log ecu1.out ecu1.elf \
+  --machine -c1 -m memory.txt -d ecu2.txt -t1600000000 --console-log ecu2.out ecu2.elf
+```
+
+At the end the bus prints how many frames each machine sent and received. `DEVICE_CPU_FREQ` is in MHz and must match the clock the program was built for, since it decides the bit rate. A channel without a bus uses the mROS or Hakoniwa transport if the build has one and the configuration names its frames.
+
 See [multi-instance operation](https://github.com/toppers/athrill/blob/cpp/docs/multi-instance.md) for shared time and module options.
 
 ## GDB remote debugging

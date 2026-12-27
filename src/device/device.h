@@ -56,6 +56,7 @@ extern void device_init_intc(CpuType *cpu, MpuAddressRegionType *region);
 extern void device_init_timer(MpuAddressRegionType *region);
 extern void device_init_serial(MpuAddressRegionType *region);
 extern void device_destroy_intc(Rh850IntcStateType *intc);
+extern void device_reset_can(void);
 extern void device_destroy_can(void);
 extern void device_init_can(MpuAddressRegionType *region);
 extern void device_init_clock(MpuAddressRegionType *region);
