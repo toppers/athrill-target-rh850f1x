@@ -77,7 +77,7 @@ typedef enum {
 } TimerModeType;
 
 typedef struct {
-	uint32 				cnt;
+	uint64				next_clock;
 	uint32				reg_cnt;
 	TimerStateType 		state;
 	TimerModeType 		mode;
@@ -88,16 +88,15 @@ typedef struct {
 } TimerDeviceType;
 
 typedef struct {
-	uint32 					received_counter;
+	uint64					receive_clock;
 	uint16 					id;
 	uint16 					rx_intno;
 	uint16					tx_intno;
-	uint32					send_counter;
+	uint64					send_clock;
 	std_bool					is_send_data;
 	uint8 					send_data;
 	DeviceExSerialOpType 	*ops;
 	struct DeviceClockType 		*dev_clock;
-	uint64					start_clock;
 	std_bool					is_send_enable;
 	std_bool					is_read_enable;
 	std_bool					is_reset_mode;
@@ -152,6 +151,7 @@ typedef struct {
 typedef struct {
 	struct ExceptionController *control;
 	uint32 pending;
+	uint64 active_since;
 	MpuAddressRegionType *region;
 } Rh850IntcStateType;
 
@@ -173,6 +173,7 @@ typedef struct {
 } Rh850ClockStateType;
 
 typedef struct {
+	uint8 *psw;
 	uint8 prev_value;
 } Rh850DigitalStateType;
 
@@ -193,6 +194,7 @@ typedef struct TargetDeviceState {
 	std_bool process;
 	uint32 core_count;
 	uint32 enable_can;
+	std_bool tick_every_clock;
 	Rh850IntcStateType intc;
 	Rh850TimerStateType timer;
 	Rh850SerialStateType serial;

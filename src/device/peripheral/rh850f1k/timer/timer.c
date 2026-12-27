@@ -83,7 +83,7 @@ void device_init_timer(MpuAddressRegionType *region)
 
 	for (i = 0; i < TAUJ_UNIT_NUM; i++) {
 		for (j = 0; j < TAUJ_CH_NUM; j++) {
-			state->channels[i][j].cnt = 0;
+			state->channels[i][j].next_clock = UINT64_MAX;
 			state->channels[i][j].reg_cnt = 0xFFFFFFFF;
 			state->channels[i][j].state = TIMER_STATE_STOP;
 			state->channels[i][j].mode = TIMER_MODE_INTERVAL;
@@ -97,101 +97,41 @@ void device_init_timer(MpuAddressRegionType *region)
 	return;
 }
 
-static void device_timer_do_update(DeviceClockType *device, TimerDeviceType *timer)
+static void update_count(TimerDeviceType *timer, uint64 clock)
 {
-
-	if (timer->state == TIMER_STATE_READY) {
-		timer->state = TIMER_STATE_RUNNING;
-		if ((timer->start_clock == 0U) || (timer->mode == TIMER_MODE_INTERVAL)) {
-			timer->start_clock = device->clock;
-		}
-		//printf("device_timer_do_update:n=%d ch=%d compare=%d\n", n, ch, timer->compare0);
-	}
-
-	timer->cnt = (uint32)((device->clock - timer->start_clock) / (uint64)timer->fd);
 	if (timer->state == TIMER_STATE_RUNNING) {
-		if (timer->mode == TIMER_MODE_INTERVAL) {
-			timer->reg_cnt = timer->compare0 - timer->cnt;
-			//static int interval = 0;
-			//if ((interval++) >= 0) { printf("cnt=%u\n", timer->cnt); interval = 0;}
-			if (timer->cnt >= timer->compare0) {
-				//printf("raise INT:n=%d ch=%d cnt=%d\n", n, ch, timer->cnt);
-				device_raise_int(timer->compare0_intno);
-				timer->state = TIMER_STATE_READY;
-			}
-		}
+		timer->reg_cnt = timer->compare0 - (uint32)((clock - timer->start_clock) / timer->fd);
 	}
-	return;
 }
 
-
-static void device_timer_do_calc_min_interval(DeviceClockType *device, TimerDeviceType *timer)
+static void ready_timer(TimerDeviceType *timer, uint64 clock)
 {
-	uint64 interval;
-
-#ifndef CPUEMU_CLOCK_BUG_FIX
-	if (device->can_skip_clock == FALSE) {
-		return;
-	}
-	if (timer->cnt >= timer->compare0) {
-		return;
-	}
-
-	interval = (timer->compare0 - timer->cnt) * timer->fd;
-
-	if ((interval > 0) && (interval < device->min_intr_interval)) {
-		device->min_intr_interval = interval;
-		//printf("TIMER clock=%I64u min=%I64u\n", device->clock, device->min_intr_interval);
-	}
-#else
-	uint64 cnt_1 = (device->clock - timer->start_clock);
-	uint64 compare_value = (((uint64)timer->compare0) * ((uint64)timer->fd));
-	if (cnt_1 <= compare_value) {
-		interval = (compare_value - cnt_1);
-	}
-	else {
-		interval = 1;
-	}
-	//printf("TIMER compare_value=%llu clock=%llu start_clock=%llu cnt_1=%llu interval=%llu\n", compare_value, device->clock, timer->start_clock, cnt_1, interval);
-
-	if (interval < device->min_intr_interval) {
-		if (interval == 0) {
-			interval = 1;
-		}
-		device->min_intr_interval = interval;
-		//printf("TIMER clock=%llu min=%llu\n", device->clock, device->min_intr_interval);
-	}
-#endif
-	return;
+	timer->state = TIMER_STATE_READY;
+	timer->next_clock = clock + timer->fd - clock % timer->fd;
 }
 
 static inline void tick_timer(DeviceClockType *clock, TimerDeviceType *timer)
 {
-	if ((clock->clock % timer->fd) == 0) {
-		device_timer_do_update(clock, timer);
-#ifndef CPUEMU_CLOCK_BUG_FIX
-		device_timer_do_calc_min_interval(clock, timer);
-#endif
-	}
-#ifndef CPUEMU_CLOCK_BUG_FIX
-	else {
-		clock->can_skip_clock = FALSE;
-	}
-#else
-	if (clock->is_halt && timer->state != TIMER_STATE_STOP) {
-#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
-		if (!clock->target_device->process && timer->state == TIMER_STATE_READY) {
-			/* The next divider tick starts the new period. */
-			uint64 next = timer->fd - clock->clock % timer->fd;
-			if (next < clock->min_intr_interval) {
-				clock->min_intr_interval = next;
-			}
-			return;
+	if (clock->clock >= timer->next_clock) {
+		if (timer->state == TIMER_STATE_READY) {
+			timer->state = TIMER_STATE_RUNNING;
+			timer->start_clock = timer->next_clock;
+			timer->reg_cnt = timer->compare0;
+			timer->next_clock += (uint64)timer->compare0 * timer->fd;
 		}
-#endif
-		device_timer_do_calc_min_interval(clock, timer);
+		if (clock->clock >= timer->next_clock) {
+			timer->reg_cnt = 0;
+			device_raise_int(timer->compare0_intno);
+			timer->state = TIMER_STATE_READY;
+			timer->next_clock += timer->fd;
+		}
 	}
-#endif
+	if (timer->state != TIMER_STATE_STOP) {
+		uint64 interval = timer->next_clock - clock->clock;
+		if (interval < clock->min_intr_interval) {
+			clock->min_intr_interval = interval;
+		}
+	}
 }
 
 void device_supply_clock_timer(DeviceClockType *dev_clock)
@@ -227,6 +167,7 @@ static Std_ReturnType timer_get_data32(MpuAddressRegionType *region, CoreIdType 
 	for (n = 0; n < TAUJ_UNIT_NUM; n++) {
 		for (ch = 0; ch < TAUJ_CH_NUM; ch++) {
 			if (addr == (TAUJCNT(n, ch) & region->mask)) {
+				update_count(&state->channels[n][ch], cpuemu_get_clock());
 				*data = state->channels[n][ch].reg_cnt;
 				//printf("%s():n=%d ch=%d cnt=%u\n", __FUNCTION__, n, ch, *data);
 				return STD_E_OK;
@@ -243,24 +184,23 @@ static Std_ReturnType timer_put_data8(MpuAddressRegionType *region, CoreIdType c
 	uint32 off = (addr - region->start);
 	*((uint8*)(&region->data[off])) = data;
 
-		//printf("timer_put_data8 core=%d addr=0x%x data=0x%x\n", core_id, addr, data);
 	for (n = 0; n < TAUJ_UNIT_NUM; n++) {
-		if (addr == (TAUJTS(n) & region->mask)) {
-			for (ch = 0; ch < TAUJ_CH_NUM; ch++) {
-				if ((data & (1U << ch)) != 0) {
-					state->channels[n][ch].state = TIMER_STATE_READY;
-					//printf("timer[%d][%d] addr=0x%x ready\n", n, ch, addr);
-					return STD_E_OK;
-				}
-			}
+		if (addr != (TAUJTS(n) & region->mask) && addr != (TAUJTT(n) & region->mask)) {
+			continue;
 		}
-		else if (addr == (TAUJTT(n) & region->mask)) {
-			for (ch = 0; ch < TAUJ_CH_NUM; ch++) {
-				if ((data & (1U << ch)) != 0) {
-					state->channels[n][ch].state = TIMER_STATE_STOP;
-					//printf("timer[%d][%d] addr=0x%x stop\n", n, ch, addr);
-					return STD_E_OK;
+		for (ch = 0; ch < TAUJ_CH_NUM; ch++) {
+			if ((data & (1U << ch)) != 0) {
+				TimerDeviceType *timer = &state->channels[n][ch];
+				uint64 clock = cpuemu_get_clock();
+				update_count(timer, clock);
+				if (addr == (TAUJTS(n) & region->mask)) {
+					ready_timer(timer, clock);
 				}
+				else {
+					timer->state = TIMER_STATE_STOP;
+					timer->next_clock = UINT64_MAX;
+				}
+				return STD_E_OK;
 			}
 		}
 	}
@@ -284,11 +224,13 @@ static Std_ReturnType timer_put_data32(MpuAddressRegionType *region, CoreIdType 
 	for (n = 0; n < TAUJ_UNIT_NUM; n++) {
 		for (ch = 0; ch < TAUJ_CH_NUM; ch++) {
 			if (addr == (TAUJCDR(n, ch) & region->mask)) {
-				state->channels[n][ch].compare0 = data;
-				if (state->channels[n][ch].state == TIMER_STATE_RUNNING) {
-					state->channels[n][ch].state = TIMER_STATE_READY;
+				TimerDeviceType *timer = &state->channels[n][ch];
+				if (timer->state == TIMER_STATE_RUNNING) {
+					uint64 clock = cpuemu_get_clock();
+					update_count(timer, clock);
+					ready_timer(timer, clock);
 				}
-				//printf("%s() n=%d ch=%d compare0=%u\n", __FUNCTION__, n, ch, data);
+				timer->compare0 = data;
 				return STD_E_OK;
 			}
 		}

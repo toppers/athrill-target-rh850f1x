@@ -8,7 +8,7 @@
 	},
 	"features": {
 	},
-	// The Athrill core is a sibling checkout (../athrill, branch cpp).
+	// The Athrill core is a sibling checkout (../athrill).
 	"postCreateCommand": "bash .devcontainer/post-create.sh",
 	"customizations": {
 		"vscode": {
