@@ -44,7 +44,7 @@ from instructions import FORMS, NO_OPCODE, ROOT
 
 GROUPS = [model.integer, model.shifts, model.memory, model.branches, model.multiply,
 		model.saturation, model.special, model.exceptions, model.floating, model.reserved,
-		model.aliases]
+		model.aliases, model.hints]
 
 
 def fields(state):

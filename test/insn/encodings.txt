@@ -2191,3 +2191,13 @@ aliases e117620c subf.s r1,r2,r1
 aliases e1176214 subf.s r1,r2,r2
 aliases e1176e0c divf.s r1,r2,r1
 aliases e1176e14 divf.s r1,r2,r2
+hints e1e76001 cache 0,[r1]
+hints e1e76009 cache 1,[r1]
+hints e1ef6001 cache 32,[r1]
+hints e1f76001 cache 64,[r1]
+hints e1ff60e9 cache 125,[r1]
+hints e1ff60f1 cache 126,[r1]
+hints e1ff60f9 cache 127,[r1]
+hints e1df6001 pref 0,[r1]
+hints e1df6009 pref 1,[r1]
+hints e1df60f9 pref 31,[r1]

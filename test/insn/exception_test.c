@@ -162,6 +162,40 @@ static void call_table(TargetCoreType *cpu, uint8 *ram)
 	CHECK(cpu->reg.pc == 0x24a && !cpu->is_halt && cpu->real_elaps == 10);
 }
 
+/* Every CACHE and PREF in user mode with an address that no access could use */
+static void cache_hints(TargetCoreType *cpu, uint8 *ram)
+{
+	static uint8 ram_before[RAM_SIZE];
+	cpu->reg.pc = 0x240;
+	cpu->reg.r[1] = 0x800;
+	step(cpu, ram, 0x07e1, 0x2378); /* LDL.W */
+	for (int i = 1; i < 32; i++) {
+		cpu->reg.r[i] = -1;
+	}
+	sys_get_cpu_base(&cpu->reg)->r[SYS_REG_PSW] = CPU_PSW_UM | 0x3f;
+	for (unsigned op = 0; op < 160; op++) {
+		for (unsigned reg1 = 0; reg1 < 32; reg1++) {
+			uint16 first = (op < 128 ? 0xe7e0 | (op >> 5) << 11 : 0xdfe0) | reg1;
+			uint16 second = (op & 31) << 11 | 0x160;
+			if (first == 0xffff && second == 0xf160) {
+				continue; /* CLL */
+			}
+			cpu->reg.pc = 0x260;
+			put_code(ram, cpu->reg.pc, first, second);
+			CpuRegisterType before = cpu->reg;
+			memcpy(ram_before, ram, RAM_SIZE);
+			step(cpu, ram, first, second);
+			before.pc += 4;
+			CHECK(!memcmp(&before, &cpu->reg, sizeof(before)));
+			CHECK(!memcmp(ram_before, ram, RAM_SIZE));
+			CHECK(cpu->link_valid && !cpu->is_halt);
+			CHECK(!cpu->current_code_exception.is_code_exception);
+		}
+	}
+	step(cpu, ram, 0xffff, 0xf160); /* CLL */
+	CHECK(!cpu->link_valid);
+}
+
 static void syscall_table(TargetCoreType *cpu, uint8 *ram)
 {
 	uint32 *regs = sys_get_cpu_base(&cpu->reg)->r;
@@ -240,6 +274,7 @@ int main(void)
 	interrupt_return(cpu, ram, &clock);
 	privilege(cpu, ram, &clock);
 	call_table(cpu, ram);
+	cache_hints(cpu, ram);
 	syscall_table(cpu, ram);
 	alignment(cpu, ram, &clock);
 	device_destroy_intc(&clock.target_device->intc);

@@ -308,6 +308,8 @@ extern int op_exec_caxi(TargetCoreType *cpu);
 extern int op_exec_ldl_w_7(TargetCoreType *cpu);
 extern int op_exec_stc_w_7(TargetCoreType *cpu);
 extern int op_exec_cll_10(TargetCoreType *cpu);
+extern int op_exec_cache_10(TargetCoreType *cpu);
+extern int op_exec_pref_10(TargetCoreType *cpu);
 
 extern int op_exec_feret_10(TargetCoreType *cpu);
 extern int op_exec_eiret_10(TargetCoreType *cpu);
