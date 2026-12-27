@@ -71,7 +71,7 @@ int op_exec_sstb(TargetCoreType *cpu)
 	disp = op_zero_extend(7, disp);
 	addr = cpu->reg.r[reg1] + disp;
 
-	err = bus_put_data8(cpu->core_id, addr, (uint8)cpu->reg.r[reg2]);
+	err = op_store(cpu, addr, 1U, cpu->reg.r[reg2]);
 	if (err != STD_E_OK) {
 		return -1;
 	}
@@ -101,7 +101,7 @@ int op_exec_ssth(TargetCoreType *cpu)
 	disp = op_zero_extend(7, disp);
 	disp = disp << 1;
 	addr = cpu->reg.r[reg1] + disp;
-	err = bus_put_data16(cpu->core_id, addr, (uint16)cpu->reg.r[reg2]);
+	err = op_store(cpu, addr, 2U, cpu->reg.r[reg2]);
 	if (err != STD_E_OK) {
 		return -1;
 	}
@@ -131,7 +131,7 @@ int op_exec_sstw(TargetCoreType *cpu)
 	disp = op_zero_extend(6, disp);
 	disp = disp << 2;
 	addr = cpu->reg.r[reg1] + disp;
-	err = bus_put_data32(cpu->core_id, addr, (uint32)cpu->reg.r[reg2]);
+	err = op_store(cpu, addr, 4U, cpu->reg.r[reg2]);
 	if (err != STD_E_OK) {
 		return -1;
 	}
@@ -166,7 +166,7 @@ int op_exec_sthw(TargetCoreType *cpu)
 		//ST.H
 		disp = op_sign_extend(15, (cpu->decoded_code->type7.disp << 1) );
 		addr = cpu->reg.r[reg1] + disp;
-		err = bus_put_data16(cpu->core_id, addr, (sint16)cpu->reg.r[reg2]);
+		err = op_store(cpu, addr, 2U, cpu->reg.r[reg2]);
 		if (err != STD_E_OK) {
 			return -1;
 		}
@@ -177,7 +177,7 @@ int op_exec_sthw(TargetCoreType *cpu)
 		//ST.W
 		disp = op_sign_extend(15, (cpu->decoded_code->type7.disp << 1) );
 		addr = cpu->reg.r[reg1] + disp;
-		err = bus_put_data32(cpu->core_id, addr, (sint32)cpu->reg.r[reg2]);
+		err = op_store(cpu, addr, 4U, cpu->reg.r[reg2]);
 		if (err != STD_E_OK) {
 			return -1;
 		}
@@ -208,7 +208,7 @@ int op_exec_stb(TargetCoreType *cpu)
 	disp = op_sign_extend(15, (cpu->decoded_code->type7.disp << 1) | cpu->decoded_code->type7.gen);
 	addr = cpu->reg.r[reg1] + disp;
 
-	err = bus_put_data8(cpu->core_id, addr, (uint8)cpu->reg.r[reg2]);
+	err = op_store(cpu, addr, 1U, cpu->reg.r[reg2]);
 	if (err != STD_E_OK) {
 		return -1;
 	}
@@ -237,7 +237,7 @@ int op_exec_st_b_14(TargetCoreType *cpu)
 
 	disp = op_sign_extend(22, (cpu->decoded_code->type14.disp_high << 7U) | cpu->decoded_code->type14.disp_low);
 	addr = cpu->reg.r[reg1] + disp;
-	err = bus_put_data8(cpu->core_id, addr, (uint8)cpu->reg.r[reg3]);
+	err = op_store(cpu, addr, 1U, cpu->reg.r[reg3]);
 	if (err != STD_E_OK) {
 		return -1;
 	}
@@ -272,7 +272,7 @@ int op_exec_st_h_14(TargetCoreType *cpu)
 
 	disp = op_sign_extend(22, (cpu->decoded_code->type14.disp_high << 7U) | cpu->decoded_code->type14.disp_low);
 	addr = cpu->reg.r[reg1] + disp;
-	err = bus_put_data16(cpu->core_id, addr, (sint16)cpu->reg.r[reg3]);
+	err = op_store(cpu, addr, 2U, cpu->reg.r[reg3]);
 	if (err != STD_E_OK) {
 		return -1;
 	}
@@ -306,7 +306,7 @@ int op_exec_st_w_14(TargetCoreType *cpu)
 
 	disp = op_sign_extend(22, (cpu->decoded_code->type14.disp_high << 7U) | cpu->decoded_code->type14.disp_low);
 	addr = cpu->reg.r[reg1] + disp;
-	err = bus_put_data32(cpu->core_id, addr, (sint32)cpu->reg.r[reg3]);
+	err = op_store(cpu, addr, 4U, cpu->reg.r[reg3]);
 	if (err != STD_E_OK) {
 		return -1;
 	}

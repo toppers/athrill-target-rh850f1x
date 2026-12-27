@@ -43,15 +43,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "cpu_dec/op_parse.h"
-#include "cpu_exec/op_exec.h"
-#include "mpu.h"
-#include "mpu_ops.h"
-#include "cpu.h"
-#include "target_mpu_op.h"
-#include "intc.h"
+#include "insn_test.h"
 
-#define RAM_SIZE 4096
 static uint8 *ram;
 static uint8 expected_ram[RAM_SIZE];
 #define cpu (virtual_cpu.cores[0].core)
@@ -217,6 +210,7 @@ static void run(unsigned line, char *row)
 		}
 		((uint8 *)code)[i / 2] = byte;
 	}
+	cpu_clear_link(&cpu);
 	TargetMpuType mpu = cpu.mpu;
 	memset(&cpu, 0, sizeof(cpu));
 	cpu.mpu = mpu;
@@ -239,12 +233,17 @@ static void run(unsigned line, char *row)
 	memcpy(expected_ram, ram, RAM_SIZE);
 
 	int result = op_parse(cpu.current_code, &decoded, &op);
-	unsigned actual = result ? OpCodeId_Num : op.code_id;
+	/* The case file used 229 for decode failure before CLL took that ID. */
+	bool absent = id == OpCodeId_CLL_10 && strcmp(name, "CLL_10") != 0;
+	unsigned actual = result ? (absent ? id : OpCodeId_Num) : op.code_id;
+	if (absent && !result && actual == id) {
+		actual = OpCodeId_Num;
+	}
 	difference(line, name, "id", 0, id, actual);
 	if (actual != id) {
 		return;
 	}
-	if (actual >= OpCodeId_Num) {
+	if (result) {
 		if (strcmp(name, "reserved")) {
 			difference(line, name, "exec", 0, 0, 1);
 		}
@@ -314,13 +313,7 @@ int main(int argc, char **argv)
 		return 2;
 	}
 	pending = known ? record(saved, sizeof(saved), known) : NULL;
-	rh850_core_mpu_init(&cpu);
-	/* EIRET and FERET look for a running exception. There is none. */
-	virtual_cpu.target_state.device.intc.control = calloc(CPU_CONFIG_CORE_NUM, sizeof(ExceptionControllerType));
-	if (!virtual_cpu.target_state.device.intc.control) {
-		return 2;
-	}
-	ram = mpu_address_set_rom_ram(MpuAddressGetType_RAM, 0, RAM_SIZE, NULL);
+	ram = init_insn_machine();
 	if (!ram) {
 		return 2;
 	}

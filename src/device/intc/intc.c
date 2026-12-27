@@ -234,6 +234,7 @@ static void raise_Exception(ExceptionControllerType *controller, ExceptionReques
 	ASSERT(exception == controller->current_exception);
 	ASSERT(exception->data.status == ExceptionRequestStatus_RUNNING);
 
+	cpu_clear_link(cpu);
 	if (exception->data.exno == ExceptionId_UserIntr) {
 		hook_UserIntr_Raised(controller, exception);
 	}

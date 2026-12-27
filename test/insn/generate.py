@@ -40,7 +40,7 @@
 import sys
 from pathlib import Path
 import model
-from instructions import FORMS, ROOT
+from instructions import FORMS, NO_OPCODE, ROOT
 
 GROUPS = [model.integer, model.shifts, model.memory, model.branches, model.multiply,
 		model.saturation, model.special, model.exceptions, model.floating, model.reserved,
@@ -103,7 +103,7 @@ def generate():
 			code = words[group.__name__, asm]
 			if next_pc is None:
 				next_pc = pc + len(code)
-			number = ids.index(name) if name in ids else len(ids)
+			number = ids.index(name) if name in ids else NO_OPCODE
 			print(name, number, code.hex(), f"{pc:x}", f"{next_pc & model.WORD:x}",
 					f"{mask:x}", fields(before), fields(after))
 

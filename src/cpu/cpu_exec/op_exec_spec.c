@@ -104,66 +104,84 @@ int op_exec_switch(TargetCoreType *cpu)
 	return 0;
 }
 
-/*
- * ［命令形式］ CAXI [reg1], reg2, reg3
- *
- * ［オペレーション］ adr ← GR[reg1]注
- * token ← Load-memory(adr, Word)
- * result ← GR[reg2] – token
- * If result == 0
- * then Store-memory(adr, GR[reg3],Word)
- * GR[reg3] ← token
- * else Store-memory(adr, token,Word)
- * GR[reg3] ← token
- * 注 GR[reg1]の下位 2 ビットは， 0 にマスクしadr とします。
- */
-int op_exec_caxi(TargetCoreType *cpu)
+void op_invalidate_links(uint32 addr, uint32 size)
 {
-	Std_ReturnType err;
-	uint16 reg1 = cpu->decoded_code->type11.reg1;;
-	uint16 reg2 = cpu->decoded_code->type11.reg2;
-	uint16 reg3 = cpu->decoded_code->type11.reg3;
-	sint16 token;
-	sint16 result;
-	uint16 put_data;
-
-	uint32 reg1_addr = (cpu->reg.r[reg1] & 0xFFFFFFFC);
-	uint32 reg2_data = cpu->reg.r[reg2];
-	uint32 reg3_data = cpu->reg.r[reg3];
-
-	/*
-	 * Load-memory (adr, Half-word)
-	 */
-	err = bus_get_data16(cpu->core_id, reg1_addr, (uint16*)&token);
-	if (err != STD_E_OK) {
-		printf("ERROR:CAXI pc=0x%x reg1=%u reg1_addr=%d\n", cpu->reg.pc, reg1, reg1_addr);
-		return -1;
+	/* A store of up to four bytes can touch the blocks of both endpoints. */
+	uint32 first = addr & ~31U;
+	uint32 last = (addr + size - 1U) & ~31U;
+	for (CoreIdType i = 0; i < CPU_CONFIG_CORE_NUM; i++) {
+		TargetCoreType *core = &virtual_cpu.cores[i].core;
+		uint32 block = core->link_addr & ~31U;
+		if (core->link_valid && (block == first || block == last)) {
+			cpu_clear_link(core);
+		}
 	}
+}
 
-	result = reg2_data - token;
-	if (result == 0) {
-		put_data = (uint16)reg3_data;
-	}
-	else {
-		put_data = (uint16)token;
-	}
-	err = bus_put_data16(cpu->core_id, reg1_addr, put_data);
-	if (err != STD_E_OK) {
-		return -1;
-	}
-	DBG_PRINT((DBG_EXEC_OP_BUF(), DBG_EXEC_OP_BUF_LEN(), "0x%x: CAXI r%d(%d),r%d(0x%x), r%d(0x%x):token=0x%x store=0x%x\n",
-			cpu->reg.pc, reg1, cpu->reg.r[reg1], reg2, cpu->reg.r[reg2], reg3, cpu->reg.r[reg3], token, put_data));
-
-	cpu->reg.r[reg3] = (sint32)((uint32)((uint16)token));
-
-	op_chk_and_set_borrow(&cpu->reg, reg2_data, token);
-	op_chk_and_set_overflow(&cpu->reg, reg2_data, -((sint64)token));
-	op_chk_and_set_zero(&cpu->reg, result);
-	op_chk_and_set_sign(&cpu->reg, result);
-
-
+int op_exec_cll_10(TargetCoreType *cpu)
+{
+	cpu_clear_link(cpu);
 	cpu->reg.pc += 4;
-
 	return 0;
 }
 
+int op_exec_ldl_w_7(TargetCoreType *cpu)
+{
+	uint32 addr = cpu->reg.r[cpu->decoded_code->type7.reg1];
+	uint32 word = 0;
+	if (bus_get_data32(cpu->core_id, addr, &word) != STD_E_OK) {
+		return -1;
+	}
+	/* Format 7 puts reg3 in the upper five bits of the displacement. */
+	cpu->reg.r[cpu->decoded_code->type7.disp >> 10U] = word;
+	if (!cpu->link_valid) {
+		virtual_cpu.target_state.link_count++;
+		cpu->link_valid = TRUE;
+	}
+	cpu->link_addr = addr;
+	cpu->reg.pc += 4;
+	return 0;
+}
+
+int op_exec_stc_w_7(TargetCoreType *cpu)
+{
+	uint32 addr = cpu->reg.r[cpu->decoded_code->type7.reg1];
+	uint32 reg3 = cpu->decoded_code->type7.disp >> 10U;
+	bool store = cpu->link_valid && cpu->link_addr == addr;
+	cpu_clear_link(cpu);
+	if (store && op_store(cpu, addr, 4U, cpu->reg.r[reg3]) != STD_E_OK) {
+		return -1;
+	}
+	cpu->reg.r[reg3] = store ? 1 : 0;
+	cpu->reg.pc += 4;
+	return 0;
+}
+
+int op_exec_caxi(TargetCoreType *cpu)
+{
+	uint16 reg1 = cpu->decoded_code->type11.reg1;
+	uint16 reg2 = cpu->decoded_code->type11.reg2;
+	uint16 reg3 = cpu->decoded_code->type11.reg3;
+	uint32 addr = cpu->reg.r[reg1] & ~3U;
+	sint32 compare = cpu->reg.r[reg2];
+	uint32 token = 0;
+	if (bus_get_data32(cpu->core_id, addr, &token) != STD_E_OK) {
+		return -1;
+	}
+
+	uint32 result = (uint32)compare - token;
+	uint32 data = result == 0 ? (uint32)cpu->reg.r[reg3] : token;
+	if (op_store(cpu, addr, 4U, data) != STD_E_OK) {
+		return -1;
+	}
+	DBG_PRINT((DBG_EXEC_OP_BUF(), DBG_EXEC_OP_BUF_LEN(), "0x%x: CAXI r%d(0x%x),r%d(0x%x), r%d(0x%x):token=0x%x store=0x%x\n",
+			cpu->reg.pc, reg1, addr, reg2, compare, reg3, cpu->reg.r[reg3], token, data));
+
+	cpu->reg.r[reg3] = token;
+	op_chk_and_set_borrow(&cpu->reg, compare, token);
+	op_chk_and_set_overflow(&cpu->reg, compare, -(sint64)(sint32)token);
+	op_chk_and_set_zero(&cpu->reg, result);
+	op_chk_and_set_sign(&cpu->reg, result);
+	cpu->reg.pc += 4;
+	return 0;
+}

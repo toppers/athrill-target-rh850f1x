@@ -271,5 +271,6 @@ OpExecType op_exec_table[OP_EXEC_TABLE_NUM] = {
 	{ 1, op_exec_xori_6 },		/* OpCodeId_XORI_6 */
 	{ 1, op_exec_zxb_1 },		/* OpCodeId_ZXB_1 */
 	{ 1, op_exec_zxh_1 },		/* OpCodeId_ZXH_1 */
+	{ 1, op_exec_cll_10 },		/* OpCodeId_CLL_10 */
 };
 

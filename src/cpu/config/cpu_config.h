@@ -121,6 +121,7 @@ typedef struct TargetCpuState {
 	OpDecodedCodeType	decoded_code[CPU_CONFIG_CORE_NUM];
 	Rh850DeviceStateType	device;
 	struct Rh850JitState	*jit[CPU_CONFIG_CORE_NUM];	/* NULL: the interpreter */
+	uint32					link_count;
 } TargetCpuStateType;
 
 #endif /* _CPU_CONFIG_H_ */

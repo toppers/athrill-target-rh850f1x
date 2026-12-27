@@ -243,14 +243,18 @@ if(ATHRILL_BUILD_CPU_MODULE)
 endif()
 
 if(BUILD_TESTING)
-    # The runner is one CPU without a machine; the instructions are the same source in both builds.
+    # The instruction tests use the default machine directly.
     if(NOT ATHRILL_ENABLE_MULTI_INSTANCE)
         add_executable(rh850-insn test/insn/runner.c)
-        target_include_directories(rh850-insn PRIVATE
-            $<TARGET_PROPERTY:athrill_rh850_cpu,INCLUDE_DIRECTORIES>
-            "${ATHRILL_TARGET_SOURCE_DIR}/device/intc" "${ATHRILL_TARGET_SOURCE_DIR}/device/intc/rh850f1k")
-        athrill_rh850_configure_target(rh850-insn)
-        target_link_libraries(rh850-insn PRIVATE ${_athrill_link})
+        add_executable(rh850-link-test test/insn/link_test.c)
+        foreach(target_name IN ITEMS rh850-insn rh850-link-test)
+            target_include_directories(${target_name} PRIVATE
+                $<TARGET_PROPERTY:athrill_rh850_cpu,INCLUDE_DIRECTORIES>
+                "${ATHRILL_TARGET_SOURCE_DIR}/device/intc" "${ATHRILL_TARGET_SOURCE_DIR}/device/intc/rh850f1k")
+            athrill_rh850_configure_target(${target_name})
+            target_link_libraries(${target_name} PRIVATE ${_athrill_link})
+        endforeach()
+        add_test(NAME rh850-link COMMAND rh850-link-test)
         add_test(NAME rh850-insn COMMAND rh850-insn
             "${CMAKE_CURRENT_SOURCE_DIR}/test/insn/cases.txt"
             "${CMAKE_CURRENT_SOURCE_DIR}/test/insn/known.txt")

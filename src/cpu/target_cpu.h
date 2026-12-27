@@ -462,8 +462,11 @@ typedef struct {
 	CodeExceptionType		current_code_exception;
 	std_bool					fatal_error;
 	TargetMpuType			mpu;
+	uint32					link_addr;
+	std_bool				link_valid;
 } TargetCoreType;
 
+extern void cpu_clear_link(TargetCoreType *cpu);
 extern uint32 cpu_get_pc(const TargetCoreType *core);
 extern uint32 cpu_get_sp(const TargetCoreType *core);
 

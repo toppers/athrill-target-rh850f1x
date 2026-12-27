@@ -25,8 +25,10 @@ test/shared_library_test.c
 test/insn/cases.txt
 test/insn/encodings.txt
 test/insn/generate.py
+test/insn/insn_test.h
 test/insn/instructions.py
 test/insn/known.txt
+test/insn/link_test.c
 test/insn/model.py
 test/insn/mutation_check.sh
 test/insn/runner.c

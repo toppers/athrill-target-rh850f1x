@@ -46,6 +46,31 @@
 
 #include "target_cpu.h"
 #include "cpu_common/cpu_ops.h"
+#include "cpu.h"
+#include "bus.h"
+
+extern void op_invalidate_links(uint32 addr, uint32 size);
+
+/* Each caller supplies a constant width. Only successful writes can break links. */
+static inline Std_ReturnType op_store(TargetCoreType *cpu, uint32 addr, uint32 size, uint32 data)
+{
+	Std_ReturnType err;
+	switch (size) {
+	case 1:
+		err = bus_put_data8(cpu->core_id, addr, data);
+		break;
+	case 2:
+		err = bus_put_data16(cpu->core_id, addr, data);
+		break;
+	default:
+		err = bus_put_data32(cpu->core_id, addr, data);
+		break;
+	}
+	if (virtual_cpu.target_state.link_count != 0 && err == STD_E_OK) {
+		op_invalidate_links(addr, size);
+	}
+	return err;
+}
 
 /*
  * ロード命令
@@ -223,6 +248,9 @@ extern int op_exec_switch(TargetCoreType *cpu);
 extern int op_exec_prepare(TargetCoreType *cpu);
 extern int op_exec_dispose(TargetCoreType *cpu);
 extern int op_exec_caxi(TargetCoreType *cpu);
+extern int op_exec_ldl_w_7(TargetCoreType *cpu);
+extern int op_exec_stc_w_7(TargetCoreType *cpu);
+extern int op_exec_cll_10(TargetCoreType *cpu);
 
 extern int op_exec_feret_10(TargetCoreType *cpu);
 extern int op_exec_eiret_10(TargetCoreType *cpu);

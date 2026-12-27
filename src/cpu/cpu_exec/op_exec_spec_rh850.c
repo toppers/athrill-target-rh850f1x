@@ -243,6 +243,7 @@ int op_exec_reti(TargetCoreType *cpu)
 
 int op_exec_feret_10(TargetCoreType *cpu)
 {
+	cpu_clear_link(cpu);
 	DBG_PRINT((DBG_EXEC_OP_BUF(), DBG_EXEC_OP_BUF_LEN(), "0x%x: FERET:0x%x\n", cpu->reg.pc, sys_get_cpu_base(&cpu->reg)->r[SYS_REG_FEPC]));
 	cpu->reg.pc = SYS_REG_FEPC_GET();
 	sys_get_cpu_base(&cpu->reg)->r[SYS_REG_PSW] = sys_get_cpu_base(&cpu->reg)->r[SYS_REG_FEPSW];
@@ -251,6 +252,7 @@ int op_exec_feret_10(TargetCoreType *cpu)
 }
 int op_exec_eiret_10(TargetCoreType *cpu)
 {
+	cpu_clear_link(cpu);
 	DBG_PRINT((DBG_EXEC_OP_BUF(), DBG_EXEC_OP_BUF_LEN(), "0x%x: EIRET:0x%x\n", cpu->reg.pc, sys_get_cpu_base(&cpu->reg)->r[SYS_REG_EIPC]));
 	cpu->reg.pc = SYS_REG_EIPC_GET();
 	sys_get_cpu_base(&cpu->reg)->r[SYS_REG_PSW] = sys_get_cpu_base(&cpu->reg)->r[SYS_REG_EIPSW];
@@ -279,6 +281,7 @@ int op_exec_trap(TargetCoreType *cpu)
 	}
 
 	if (ret == 0) {
+		cpu_clear_link(cpu);
 		DBG_PRINT((DBG_EXEC_OP_BUF(), DBG_EXEC_OP_BUF_LEN(), "0x%x: TRAP vector(0x%x):0x%x\n", cpu->reg.pc, vector, pc));
 		sys_get_cpu_base(&cpu->reg)->r[SYS_REG_EIPC] = cpu->reg.pc + 4;
 		sys_get_cpu_base(&cpu->reg)->r[SYS_REG_EIPSW] = sys_get_cpu_base(&cpu->reg)->r[SYS_REG_PSW];
@@ -310,6 +313,7 @@ int op_exec_fetrap_1(TargetCoreType *cpu)
 	ecr = ecr & 0x0000FFFF;
 	ecr |= (fecc << 16);
 
+	cpu_clear_link(cpu);
 	sys_get_cpu_base(&cpu->reg)->r[SYS_REG_FEPC] = fepc;
 	sys_get_cpu_base(&cpu->reg)->r[SYS_REG_FEIC] = fecc;
 	sys_get_cpu_base(&cpu->reg)->r[SYS_REG_FEPSW] = psw;
@@ -346,6 +350,7 @@ int op_exec_syscall_10(TargetCoreType *cpu)
 	ecr = ecr & 0xFFFF0000;
 	ecr |= eiic;
 
+	cpu_clear_link(cpu);
 	sys_get_cpu_base(&cpu->reg)->r[SYS_REG_EIPC] = eipc;
 	sys_get_cpu_base(&cpu->reg)->r[SYS_REG_EIIC] = eiic;
 	sys_get_cpu_base(&cpu->reg)->r[SYS_REG_EIPSW] = psw;
@@ -385,137 +390,84 @@ int op_exec_prepare(TargetCoreType *cpu)
 {
 	uint16 subop = cpu->decoded_code->type13.gen & 0x0007;
 	uint16 ff = cpu->decoded_code->type13.gen >> 3U;
-	uint16 start_reg = 20U;
-	uint16 i;
-	uint32 addr;
-	uint32 *addrp;
-	uint32 *sp = (uint32*)&(cpu->reg.r[3]);	//sp:r3
-	uint32 imm = ( cpu->decoded_code->type13.imm << 2U );
-	Std_ReturnType err;
+	uint32 sp = cpu->reg.r[CPU_REG_SP];
+	uint32 imm = cpu->decoded_code->type13.imm << 2U;
 
-	bool has_permission;
-
-	DBG_PRINT((DBG_EXEC_OP_BUF(), DBG_EXEC_OP_BUF_LEN(), "0x%x: PREPARE sp=0x%x ", cpu->reg.pc, *sp));
-	for (i = start_reg; i < 32; i++) {
+	DBG_PRINT((DBG_EXEC_OP_BUF(), DBG_EXEC_OP_BUF_LEN(), "0x%x: PREPARE sp=0x%x ", cpu->reg.pc, sp));
+	for (uint16 i = 20; i < 32; i++) {
 		if (cpu->decoded_code->type13.list[i] == 0) {
 			continue;
 		}
-		DBG_PRINT((DBG_EXEC_OP_BUF(), DBG_EXEC_OP_BUF_LEN(), "r%u(0x%x) ", i, cpu->reg.r[i]));
-
-		addr = (*sp) - 4U;
-
-		has_permission = target_mpu_has_permission(cpu, MPU_TARGET_ACCESS_WRITE, addr, 4U);
-		if (!(has_permission)) {
+		sp -= 4U;
+		uint32 addr = sp & ~3U;
+		if (!target_mpu_has_permission(cpu, MPU_TARGET_ACCESS_WRITE, addr, 4U) ||
+			op_store(cpu, addr, 4U, cpu->reg.r[i]) != STD_E_OK) {
 			return -1;
 		}
-
-		err = bus_get_pointer(cpu->core_id, addr, (uint8**)&addrp);
-		if (err != STD_E_OK) {
-			printf("ERROR:PREPARE pc=0x%x sp=0x%x\n", cpu->reg.pc, *sp);
-			return -1;
-		}
-		*addrp = cpu->reg.r[i];
-		*sp = addr;
 		cpu->real_elaps += 1U;
 	}
-	*sp = (*sp) - imm;
+	sp -= imm;
 
-	DBG_PRINT((DBG_EXEC_OP_BUF(), DBG_EXEC_OP_BUF_LEN(), "imm5(%u) ", imm));
-
-	if (subop == 1U) {
-		cpu->reg.pc += 4;
-		DBG_PRINT((DBG_EXEC_OP_BUF(), DBG_EXEC_OP_BUF_LEN(), ":sp=0x%x\n", *sp));
-		return 0;
+	uint32 length = 4U;
+	if (subop != 1U) {
+		uint32 ep = sp;
+		if (ff != 0U) {
+			/* The immediate is code: reading it needs no permission for data. */
+			uint16 *code;
+			if (bus_get_pointer(cpu->core_id, cpu->reg.pc + 4U, (uint8 **)&code) != STD_E_OK) {
+				return -1;
+			}
+			length = 6U;
+			if (ff == 1U) {
+				ep = (sint16)code[0];
+			}
+			else if (ff == 2U) {
+				ep = (uint32)code[0] << 16U;
+			}
+			else {
+				ep = ((uint32)code[1] << 16U) | code[0];
+				length = 8U;
+			}
+		}
+		cpu->reg.r[CPU_REG_EP] = ep;
 	}
-
-	addr = cpu->reg.pc + 4U;
-
-	err = bus_get_pointer(cpu->core_id, addr, (uint8**)&addrp);
-	if (err != STD_E_OK) {
-		printf("ERROR:PREPARE pc=0x%x sp=0x%x\n", cpu->reg.pc, *sp);
-		return -1;
-	}
-
-	switch (ff) {
-	case 0b00:
-		cpu->reg.r[30] = *sp;
-		cpu->reg.pc += 4;
-		DBG_PRINT((DBG_EXEC_OP_BUF(), DBG_EXEC_OP_BUF_LEN(), "ep=0x%x\n", cpu->reg.r[30]));
-		break;
-	case 0b01:
-		cpu->reg.r[30] = (sint32)(*((sint16*)addrp));
-		cpu->reg.pc += 6;
-		DBG_PRINT((DBG_EXEC_OP_BUF(), DBG_EXEC_OP_BUF_LEN(), "ep=0x%x\n", cpu->reg.r[30]));
-		break;
-	case 0b10:
-		cpu->reg.r[30] = ((uint32)(*((uint16*)addrp))) << 16U;
-		cpu->reg.pc += 6;
-		DBG_PRINT((DBG_EXEC_OP_BUF(), DBG_EXEC_OP_BUF_LEN(), "ep=0x%x\n", cpu->reg.r[30]));
-		break;
-	case 0b11:
-		cpu->reg.r[30] = (*((uint32*)addrp));
-		cpu->reg.pc += 8;
-		DBG_PRINT((DBG_EXEC_OP_BUF(), DBG_EXEC_OP_BUF_LEN(), "ep=0x%x\n", cpu->reg.r[30]));
-		break;
-	default:
-		printf("ERROR:PREPARE pc=0x%x sp=0x%x\n", cpu->reg.pc, *sp);
-		return -1;
-	}
+	cpu->reg.r[CPU_REG_SP] = sp;
+	cpu->reg.pc += length;
 	return 0;
 }
 
 int op_exec_dispose(TargetCoreType *cpu)
 {
 	uint16 reg1 = cpu->decoded_code->type13.gen;
-	uint16 start_reg = 20U;
-	uint16 i;
-	uint32 addr;
-	uint32 *addrp;
-	uint32 *sp = (uint32*)&(cpu->reg.r[3]);	//sp:r3
-	uint32 imm = ( cpu->decoded_code->type13.imm << 2U );
-	Std_ReturnType err;
-
-	bool has_permission;
-
+	uint32 imm = cpu->decoded_code->type13.imm << 2U;
+	uint32 sp = (uint32)cpu->reg.r[CPU_REG_SP] + imm;
 	cpu->real_elaps = 0U;
 
-	DBG_PRINT((DBG_EXEC_OP_BUF(), DBG_EXEC_OP_BUF_LEN(), "0x%x: DISPOSE imm=0x%x sp=0x%x ", cpu->reg.pc, imm, *sp));
-
-	*sp = (*sp) + imm;
-	for (i = 31; i >= start_reg; i--) {
+	DBG_PRINT((DBG_EXEC_OP_BUF(), DBG_EXEC_OP_BUF_LEN(), "0x%x: DISPOSE imm=0x%x sp=0x%x ", cpu->reg.pc, imm, sp));
+	for (int i = 31; i >= 20; i--) {
 		if (cpu->decoded_code->type13.list[i] == 0) {
 			continue;
 		}
-
-		addr = (*sp);
-
-		has_permission = target_mpu_has_permission(cpu, MPU_TARGET_ACCESS_READ, addr, 4U);
-		if (!(has_permission)) {
+		uint32 addr = sp & ~3U;
+		uint32 word = 0;
+		if (!target_mpu_has_permission(cpu, MPU_TARGET_ACCESS_READ, addr, 4U) ||
+			bus_get_data32(cpu->core_id, addr, &word) != STD_E_OK) {
 			return -1;
 		}
-
-		err = bus_get_pointer(cpu->core_id, addr, (uint8**)&addrp);
-		if (err != STD_E_OK) {
-			printf("ERROR:DISPOSE pc=0x%x sp=0x%x\n", cpu->reg.pc, *sp);
-			return -1;
-		}
-		cpu->reg.r[i] = *addrp;
-		DBG_PRINT((DBG_EXEC_OP_BUF(), DBG_EXEC_OP_BUF_LEN(), "r%u(0x%x) ", i, cpu->reg.r[i]));
-		*sp = addr + 4;
+		cpu->reg.r[i] = word;
+		sp += 4U;
 		cpu->real_elaps += 1U;
 	}
 
+	cpu->reg.r[CPU_REG_SP] = sp;
 	if (reg1 != 0U) {
 		cpu->real_elaps += 6U;
-		DBG_PRINT((DBG_EXEC_OP_BUF(), DBG_EXEC_OP_BUF_LEN(), ":pc=r%u(0x%x) sp=0x%x\n", reg1, cpu->reg.r[reg1], cpu->reg.r[3]));
-		cpu->reg.pc = cpu->reg.r[reg1];
+		cpu->reg.pc = cpu->reg.r[reg1] & ~1U;
 	}
 	else {
 		cpu->real_elaps += 2U;
-		DBG_PRINT((DBG_EXEC_OP_BUF(), DBG_EXEC_OP_BUF_LEN(), ":pc=r%u(0x%x) sp=0x%x\n", reg1, cpu->reg.pc, cpu->reg.r[3]));
 		cpu->reg.pc += 4;
 	}
-
 	return 0;
 }
 
@@ -523,44 +475,17 @@ int op_exec_pushsp_11(TargetCoreType *cpu)
 {
 	uint16 rh = cpu->decoded_code->type11.reg1;
 	uint16 rt = cpu->decoded_code->type11.reg3;
-	uint32 *sp = (uint32*)&(cpu->reg.r[3]);	//sp:r3
-	uint16 cur;
-	uint32 tmp_sp;
-	Std_ReturnType err;
+	uint32 sp = cpu->reg.r[CPU_REG_SP];
 
-	DBG_PRINT((DBG_EXEC_OP_BUF(), DBG_EXEC_OP_BUF_LEN(), "0x%x: PUSHSP rh=%u rt=%u sp=0x%x ",
-		cpu->reg.pc, rh, rt, *sp));
-
-	if (rh > rt) {
-		cpu->reg.pc += 4;
-		return 0;
-	}
-	/*
-	* if rh ≦ rt
-	* then cur ← rh
-	* end ← rt
-	* tmp ← sp
-	* while (cur ≦ end) {
-	* tmp ← tmp – 4
-	* adr ← tmp 注 1, 注 2
-	* Store-memory (adr, GR[cur], Word)
-	* cur ← cur + 1
-	* }
-	* sp ← tmp
-	*/
-	cur = rh;
-	tmp_sp = ((*sp) & 0xFFFFFFFC);
-	while (cur <= rt) {
-		tmp_sp = tmp_sp - 4;
-		err = bus_put_data32(cpu->core_id, tmp_sp, cpu->reg.r[cur]);
-		if (err != STD_E_OK) {
-			printf("ERROR:PUSHSP pc=0x%x sp=0x%x\n", cpu->reg.pc, *sp);
+	DBG_PRINT((DBG_EXEC_OP_BUF(), DBG_EXEC_OP_BUF_LEN(), "0x%x: PUSHSP rh=%u rt=%u sp=0x%x ", cpu->reg.pc, rh, rt, sp));
+	for (uint16 cur = rh; cur <= rt; cur++) {
+		sp -= 4U;
+		if (op_store(cpu, sp & ~3U, 4U, cpu->reg.r[cur]) != STD_E_OK) {
 			return -1;
 		}
-		cur++;
 		cpu->real_elaps += 1U;
 	}
-	*sp = tmp_sp;
+	cpu->reg.r[CPU_REG_SP] = sp;
 	cpu->reg.pc += 4;
 	return 0;
 }
@@ -569,44 +494,21 @@ int op_exec_popsp_11(TargetCoreType *cpu)
 {
 	uint16 rh = cpu->decoded_code->type11.reg1;
 	uint16 rt = cpu->decoded_code->type11.reg3;
-	uint32 *sp = (uint32*)&(cpu->reg.r[3]);	//sp:r3
-	uint16 cur;
-	uint32 tmp_sp;
-	Std_ReturnType err;
+	uint32 sp = cpu->reg.r[CPU_REG_SP];
 
-	DBG_PRINT((DBG_EXEC_OP_BUF(), DBG_EXEC_OP_BUF_LEN(), "0x%x: POPSP rh=%u rt=%u sp=0x%x ",
-		cpu->reg.pc, rh, rt, *sp));
-
-	if (rh > rt) {
-		cpu->reg.pc += 4;
-		return 0;
-	}
-	/*
-	* if rh ≦ rt
-	* then cur ← rt
-	* end ← rh
-	* tmp ← sp
-	* while (cur ≧ end) {
-	* adr ← tmp 注 1, 注 2
-	* GR[cur] ← Load-memory (adr, Word)
-	* cur ← cur – 1
-	* tmp ← tmp + 4
-	* }
-	* sp ← tmp
-	*/
-	cur = rt;
-	tmp_sp = ((*sp) & 0xFFFFFFFC);
-	while (cur >= rh) {
-		err = bus_get_data32(cpu->core_id, tmp_sp, (uint32*)&(cpu->reg.r[cur]));
-		if (err != STD_E_OK) {
-			printf("ERROR:POPSP pc=0x%x sp=0x%x\n", cpu->reg.pc, *sp);
+	DBG_PRINT((DBG_EXEC_OP_BUF(), DBG_EXEC_OP_BUF_LEN(), "0x%x: POPSP rh=%u rt=%u sp=0x%x ", cpu->reg.pc, rh, rt, sp));
+	for (int cur = rt; cur >= rh; cur--) {
+		uint32 word = 0;
+		if (bus_get_data32(cpu->core_id, sp & ~3U, &word) != STD_E_OK) {
 			return -1;
 		}
-		cur--;
-		tmp_sp = tmp_sp + 4;
+		if (cur != CPU_REG_SP) {
+			cpu->reg.r[cur] = word;
+		}
+		sp += 4U;
 		cpu->real_elaps += 1U;
 	}
-	*sp = tmp_sp;
+	cpu->reg.r[CPU_REG_SP] = sp;
 	cpu->reg.pc += 4;
 	return 0;
 }

@@ -76,11 +76,11 @@ int op_exec_st_dw_14(TargetCoreType *cpu)
 		return -1;
 	}
 
-	err = bus_put_data32(cpu->core_id, addr, (sint32)cpu->reg.r[reg3]);
+	err = op_store(cpu, addr, 4U, cpu->reg.r[reg3]);
 	if (err != STD_E_OK) {
 		return -1;
 	}
-	err = bus_put_data32(cpu->core_id, (addr + 4U), (sint32)cpu->reg.r[reg3plus1]);
+	err = op_store(cpu, (addr + 4U), 4U, cpu->reg.r[reg3plus1]);
 	if (err != STD_E_OK) {
 		return -1;
 	}

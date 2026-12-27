@@ -272,6 +272,7 @@ typedef enum {
 	OpCodeId_XORI_6,
 	OpCodeId_ZXB_1,
 	OpCodeId_ZXH_1,
+	OpCodeId_CLL_10,
 	OpCodeId_Num,
 } OpCodeId;
 

@@ -100,7 +100,6 @@ extern OpExecType op_exec_table[OP_EXEC_TABLE_NUM];
 #define op_exec_jmp_6 op_exec_jmp_6
 #define op_exec_jr_6 op_exec_jr_6
 #define op_exec_jr_5 op_exec_jr
-#define op_exec_ldl_w_7 op_exec_ldhw
 #define op_exec_ldsr_9 op_exec_ldsr
 #define op_exec_ld_b_7 op_exec_ldb
 #define op_exec_ld_b_14 op_exec_ld_b_14
@@ -175,7 +174,6 @@ extern OpExecType op_exec_table[OP_EXEC_TABLE_NUM];
 #define op_exec_sst_b_4 op_exec_sstb
 #define op_exec_sst_h_4 op_exec_ssth
 #define op_exec_sst_w_4 op_exec_sstw
-#define op_exec_stc_w_7 op_exec_st_w_7
 #define op_exec_stsr_9 op_exec_stsr
 #define op_exec_st_b_7 op_exec_stb
 #define op_exec_st_b_14 op_exec_st_b_14

@@ -69,9 +69,7 @@ int op_exec_jarl_11(TargetCoreType *cpu)
 {
 	sint32 reg1 = cpu->decoded_code->type11.reg1;
 	uint32 reg3 = cpu->decoded_code->type11.reg3;
-	sint32 pc = (sint32)cpu->reg.pc;
-
-	pc = cpu->reg.r[reg1];
+	uint32 pc = cpu->reg.r[reg1] & ~1U;
 
 	DBG_PRINT((DBG_EXEC_OP_BUF(), DBG_EXEC_OP_BUF_LEN(), "0x%x: JARL [r%u(0x%x)], r%u(0x%x):0x%x r%u(0x%x)\n",
 			cpu->reg.pc,

@@ -41,6 +41,8 @@ from pathlib import Path
 import re
 
 ROOT = Path(__file__).resolve().parent
+# The original cases use this number for a rejected encoding.
+NO_OPCODE = 229
 # Identifier, manual page, interpreter support, test group, encoding source.
 # A missing page marks an extra interpreter ID. A missing ID marks a manual-only form.
 FORMS = {
@@ -273,8 +275,8 @@ FORMS = {
 	"XORI_6": (286, "executed", "integer", "as"),
 	"ZXB_1": (287, "executed", "integer", "as"),
 	"ZXH_1": (288, "executed", "integer", "as"),
+	"CLL_10": (162, "executed", "special", "manual"),
 	"CACHE_10": (290, "absent", "special", "as"),
-	"CLL_10": (162, "absent", "special", "manual"),
 	"PREF_10": (291, "absent", "special", "as"),
 }
 
@@ -293,9 +295,9 @@ def check():
 	tested = set()
 	for line in records("cases.txt"):
 		name, number, *_ = line.split()
-		if name == "reserved" and int(number) == len(ids) - 1:
+		if name == "reserved" and int(number) == NO_OPCODE:
 			continue
-		if name in FORMS and FORMS[name][1] == "absent" and int(number) == len(ids) - 1:
+		if name in FORMS and FORMS[name][1] == "absent" and int(number) == NO_OPCODE:
 			tested.add(name)
 			continue
 		if ids[int(number)] != name:

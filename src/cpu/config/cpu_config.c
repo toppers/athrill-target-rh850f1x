@@ -124,9 +124,18 @@ static void private_sys_init(void)
 	return;
 }
 
+void cpu_clear_link(TargetCoreType *cpu)
+{
+	if (cpu->link_valid) {
+		cpu->link_valid = FALSE;
+		virtual_cpu.target_state.link_count--;
+	}
+}
+
 static void private_cpu_reset(TargetCoreType *cpu)
 {
 	uint32 *sysreg;
+	cpu_clear_link(cpu);
 	cpu->reg.pc = 0x00;
 	cpu->reg.r[0] = 0;
 
@@ -348,6 +357,7 @@ void cpu_illegal_opcode_trap(CoreIdType core_id)
 	uint32 ecr;
 
 	eicc = 0x60;
+	cpu_clear_link(&virtual_cpu.cores[core_id].core);
 	sys_get_cpu_base(&virtual_cpu.cores[core_id].core.reg)->r[SYS_REG_EIPC] = virtual_cpu.cores[core_id].core.reg.pc - 4;
 	sys_get_cpu_base(&virtual_cpu.cores[core_id].core.reg)->r[SYS_REG_EIPSW] = sys_get_cpu_base(&virtual_cpu.cores[core_id].core.reg)->r[SYS_REG_PSW];
 
