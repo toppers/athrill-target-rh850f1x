@@ -13,6 +13,12 @@ MANIFEST
 README.md
 
 test/README.md
+test/cpu/README.md
+test/cpu/machine.h
+test/cpu/machine.c
+test/cpu/cases.c
+test/cpu/encodings.h
+test/cpu/mutation_check.sh
 test/argument_parser_test.c
 test/console.cpp
 test/can/bus.yaml
@@ -92,6 +98,8 @@ src/cpu/mpu/target/target_mpu_common.c
 src/cpu/mpu/target/target_mpu_common.h
 src/cpu/mpu/target/target_mpu_op.h
 src/cpu/target_cpu.h
+src/cpu/jit/rh850_jit.c
+src/cpu/jit/rh850_jit.h
 src/debugger/executor/concrete_executor/dbg_target_cpu.c
 src/debugger/executor/concrete_executor/dbg_target_serial.c
 src/debugger/executor/concrete_executor/dbg_target_serial_tcp.c

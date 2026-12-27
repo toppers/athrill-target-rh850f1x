@@ -54,6 +54,9 @@
 
 #include "target_cpu.h"
 #include "target_mpu_op.h"
+#ifdef ATHRILL_ENABLE_JIT
+#include "cpu/jit/rh850_jit.h"
+#endif
 
 ATHRILL_CPU_DEFINITION
 
@@ -70,6 +73,9 @@ bool cpu_has_permission(CoreIdType core_id, MpuAddressRegionEnumType region_type
 {
 	TargetMpuAccessType mpu_access_type;
 
+	if (region_type == DEVICE) {
+		virtual_cpu.target_state.device_accessed[core_id] = TRUE;
+	}
 	switch (access_type) {
 	case CpuMemoryAccess_READ:
 		mpu_access_type = MPU_TARGET_ACCESS_READ;
@@ -280,13 +286,12 @@ static Std_ReturnType cpu_supply_clock_not_cached(CpuType *cpu, CoreIdType core_
 	return STD_E_OK;
 }
 
-Std_ReturnType cpu_supply_clock_for(CpuType *cpu, CoreIdType core_id)
+static Std_ReturnType cpu_step(CpuType *cpu, CoreIdType core_id, CachedOperationCodeType *cached_code)
 {
 	CpuCoreType *core = &cpu->cores[core_id];
 	int ret;
 	Std_ReturnType err;
 	uint32 inx = 0U;
-	CachedOperationCodeType *cached_code;
 
 	if (core->core.fatal_error) {
 		return STD_E_INVALID;
@@ -297,7 +302,6 @@ Std_ReturnType cpu_supply_clock_for(CpuType *cpu, CoreIdType core_id)
 	}
 	core->core.reg.r[0] = 0U;
 
-	cached_code = virtual_cpu_get_cached_code(core->core.reg.pc);
 	if (cached_code != NULL) {
 		inx = core->core.reg.pc - cached_code->code_start_addr;
 	}
@@ -360,9 +364,71 @@ Std_ReturnType cpu_supply_clock_for(CpuType *cpu, CoreIdType core_id)
 	return STD_E_OK;
 }
 
+Std_ReturnType cpu_supply_clock_for(CpuType *cpu, CoreIdType core_id)
+{
+	return cpu_step(cpu, core_id, virtual_cpu_get_cached_code(cpu->cores[core_id].core.reg.pc));
+}
+
 Std_ReturnType cpu_supply_clock(CoreIdType core_id)
 {
 	return cpu_supply_clock_for(&virtual_cpu, core_id);
+}
+
+/* After these, an interrupt may be accepted that was held before: the devices need a tick. */
+static bool may_accept_interrupt(OpCodeId code_id)
+{
+	switch (code_id) {
+	case OpCodeId_EI_10:
+	case OpCodeId_DI_10:
+	case OpCodeId_LDSR_9:
+	case OpCodeId_EIRET_10:
+	case OpCodeId_FERET_10:
+	case OpCodeId_RETI_10:
+	case OpCodeId_TRAP_10:
+	case OpCodeId_FETRAP_1:
+	case OpCodeId_SYSCALL_10:
+	case OpCodeId_RIE_1:
+	case OpCodeId_RIE_10:
+		return TRUE;
+	default:
+		return FALSE;
+	}
+}
+
+Std_ReturnType cpu_supply_clocks_for(CpuType *cpu, CoreIdType core_id, uint64 max_clocks, uint64 *clock, uint64 *executed)
+{
+	const TargetCoreType *core = &cpu->cores[core_id].core;
+	std_bool *device_accessed = &cpu->target_state.device_accessed[core_id];
+	Std_ReturnType err = STD_E_OK;
+	uint64 n = 0U;
+	bool go_on = TRUE;
+#ifdef ATHRILL_ENABLE_JIT
+	bool try_jit = TRUE;
+#endif
+
+	*device_accessed = FALSE;
+	while (go_on && (n < max_clocks) && (core->is_halt == FALSE)) {
+#ifdef ATHRILL_ENABLE_JIT
+		if (try_jit) {
+			uint64 count = rh850_jit_run(cpu, core_id, max_clocks - n, clock, &err,
+					&go_on, &try_jit, may_accept_interrupt);
+			if (count) {
+				n += count;
+				continue;
+			}
+		}
+#endif
+		const uint32 pc = core->reg.pc;
+		CachedOperationCodeType *cached_code = virtual_cpu_get_cached_code(pc);
+		(*clock)++;
+		n++;
+		err = cpu_step(cpu, core_id, cached_code);
+		/* without the cache the instruction is not known here */
+		go_on = (err == STD_E_OK) && (*device_accessed == FALSE) && (cached_code != NULL)
+			&& !may_accept_interrupt(cached_code->codes[pc - cached_code->code_start_addr].code_id);
+	}
+	*executed = n;
+	return err;
 }
 
 void cpu_illegal_opcode_trap(CoreIdType core_id)

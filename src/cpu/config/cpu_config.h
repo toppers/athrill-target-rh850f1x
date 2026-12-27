@@ -110,6 +110,7 @@
 #define PLLS		0xfff89004
 
 
+#include "std_types.h"
 #include "device/device_state.h"
 
 struct Rh850JitState;	/* cpu/jit/rh850_jit.h */
@@ -122,6 +123,7 @@ typedef struct TargetCpuState {
 	Rh850DeviceStateType	device;
 	struct Rh850JitState	*jit[CPU_CONFIG_CORE_NUM];	/* NULL: the interpreter */
 	uint32					link_count;
+	std_bool				device_accessed[CPU_CONFIG_CORE_NUM];	/* since cpu_supply_clocks_for() cleared it */
 } TargetCpuStateType;
 
 #endif /* _CPU_CONFIG_H_ */

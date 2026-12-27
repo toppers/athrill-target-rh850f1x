@@ -40,6 +40,10 @@ endif()
 set(ATHRILL_TARGET_HAS_INITIAL_MPU_MAP ON)
 set(ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE ON)
 set(ATHRILL_TARGET_HAS_CONSOLE_INPUT ON)
+set(ATHRILL_SLJIT_DIR "" CACHE PATH "sljit checkout for the RH850 JIT")
+if(ATHRILL_SLJIT_DIR)
+    set(ATHRILL_ENABLE_JIT ON)
+endif()
 include("${ATHRILL_SOURCE_DIR}/cmake/AthrillCore.cmake")
 
 # Athrill core version check.  The core does not export its version to CMake
@@ -276,6 +280,16 @@ if(BUILD_TESTING)
             target_compile_options(rh850-float-host PRIVATE /fp:strict)
         endif()
         add_test(NAME rh850-float-test COMMAND rh850-float-test)
+        add_executable(rh850-differential test/cpu/machine.c test/cpu/cases.c)
+        athrill_rh850_configure_target(rh850-differential)
+        target_compile_definitions(rh850-differential PRIVATE
+            RH850_INSN_CASES="${CMAKE_CURRENT_SOURCE_DIR}/test/insn/cases.txt")
+        target_include_directories(rh850-differential PRIVATE
+            $<TARGET_PROPERTY:athrill_rh850_cpu,INCLUDE_DIRECTORIES>)
+        target_link_libraries(rh850-differential PRIVATE
+            athrill_rh850_cpu athrill_bus athrill_mpu athrill_std)
+        add_test(NAME rh850-differential COMMAND rh850-differential)
+        set_tests_properties(rh850-differential PROPERTIES TIMEOUT 60)
     endif()
     if(RH850_ENABLE_DEVICE_BUS_CAN)
         set(RH850_CAN_TEST_BUS_DIR "${ATHRILL_DEVICE_DIR}/src/bus"
