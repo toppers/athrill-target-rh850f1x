@@ -272,5 +272,7 @@ OpExecType op_exec_table[OP_EXEC_TABLE_NUM] = {
 	{ 1, op_exec_zxb_1 },		/* OpCodeId_ZXB_1 */
 	{ 1, op_exec_zxh_1 },		/* OpCodeId_ZXH_1 */
 	{ 1, op_exec_cll_10 },		/* OpCodeId_CLL_10 */
+	{ 1, op_exec_cache_10 },		/* OpCodeId_CACHE_10 */
+	{ 1, op_exec_pref_10 },		/* OpCodeId_PREF_10 */
 };
 

@@ -276,8 +276,8 @@ FORMS = {
 	"ZXB_1": (287, "executed", "integer", "as"),
 	"ZXH_1": (288, "executed", "integer", "as"),
 	"CLL_10": (162, "executed", "special", "manual"),
-	"CACHE_10": (290, "absent", "special", "as"),
-	"PREF_10": (291, "absent", "special", "as"),
+	"CACHE_10": (290, "executed", "special", "as"),
+	"PREF_10": (291, "executed", "special", "as"),
 }
 
 

@@ -1823,6 +1823,17 @@ static int op_parse_extend_code_0010_11(uint16 code[OP_DECODE_MAX], OperationCod
 		optype->format_id = OP_CODE_FORMAT_10;
 		return 0;
 	}
+	/* CLL above is one of the encodings of CACHE. */
+	if ((value & 0x07ffe7e0U) == 0x0160e7e0U) {
+		optype->code_id = OpCodeId_CACHE_10;
+		optype->format_id = OP_CODE_FORMAT_10;
+		return 0;
+	}
+	if ((value & 0x07ffffe0U) == 0x0160dfe0U) {
+		optype->code_id = OpCodeId_PREF_10;
+		optype->format_id = OP_CODE_FORMAT_10;
+		return 0;
+	}
 	if (( value & ( (1U << 15U) | (1U << 14U) | (1U << 13U) | (1U << 12U) | (1U << 11U) ) ) == ( (0U << 15U) | (0U << 14U) | (0U << 13U) | (0U << 12U) | (0U << 11U) )) 
 	{
 		optype->code_id = OpCodeId_DI_10;

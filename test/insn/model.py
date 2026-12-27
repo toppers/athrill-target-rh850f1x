@@ -786,3 +786,11 @@ def aliases():
 			row = fp_case(op + "_S", f"r1,r2,r{dst}", {1: ONE, 2: 0x40000000}, result, FS, flag)
 			row[-1][f"r{dst}"] = row[-1].pop("r4")
 			yield row
+
+
+def hints():
+	for psw in (0x3f, 0x4000003f):
+		for op in (0, 1, 32, 64, 125, 126, 127):
+			yield case("CACHE_10", f"{op},[r1]", {1: WORD}, {}, psw, psw)
+		for op in (0, 1, 31):
+			yield case("PREF_10", f"{op},[r1]", {1: WORD}, {}, psw, psw)

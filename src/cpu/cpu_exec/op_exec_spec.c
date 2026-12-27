@@ -172,6 +172,19 @@ int op_exec_cll_10(TargetCoreType *cpu)
 	return 0;
 }
 
+/* The CPU has no cache: CACHE and PREF do nothing, in user mode too. */
+int op_exec_cache_10(TargetCoreType *cpu)
+{
+	cpu->reg.pc += 4;
+	return 0;
+}
+
+int op_exec_pref_10(TargetCoreType *cpu)
+{
+	cpu->reg.pc += 4;
+	return 0;
+}
+
 int op_exec_ldl_w_7(TargetCoreType *cpu)
 {
 	uint32 addr = cpu->reg.r[cpu->decoded_code->type7.reg1];

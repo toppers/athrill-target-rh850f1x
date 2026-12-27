@@ -269,6 +269,8 @@ static const Encoding encodings[OP_EXEC_TABLE_NUM] = {
     OP(CALLT_2, 2, 0x0200, 0x0000, 0),
     OP(CTRET_10, 10, 0x07e0, 0x0144, 0),
     OP(CLL_10, 10, 0xffff, 0xf160, 0),
+    OP(CACHE_10, 10, 0xe7e0, 0x0160, R1),
+    OP(PREF_10, 10, 0xdfe0, 0x0160, R1),
     MISSING(DBTRAP_1, "not supported"),
     OP(RIE_1, 1, 0x0040, 0x0000, 0),
     OP(RIE_10, 10, 0x0ff2, 0x0000, 0),
