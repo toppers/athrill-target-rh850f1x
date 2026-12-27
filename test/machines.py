@@ -95,6 +95,26 @@ def timer_program(letter, period):
     return elf(main.ljust(0x100, b"\0") + handler)
 
 
+def counting_program(period):
+    # The loop counts in r10, partly with interrupts disabled, and reads the timer every 256 rounds. Each interrupt prints
+    # the count, r10, and the timer's count. So a tick that is late by one instruction changes the output.
+    def add(value, reg): return struct.pack("<H", (reg << 11) | (0x12 << 5) | value)
+    def load(offset, base, reg): return struct.pack("<HH", (reg << 11) | (0x39 << 5) | base, offset | 1)
+    ei, di = bytes.fromhex("e0876001"), bytes.fromhex("e0076001")
+    main = (mov(0xffffb0a0) + store(0, 0) + mov(0xffe50000) + mov(0xffe50000, 3) + mov(period, 2)
+            + store(0, word=True) + mov(1, 2) + store(0x54) + mov(0xffce2040) + ei)
+    body = add(1, 10) * 5 + di + add(1, 10) * 3 + ei + add(1, 10) * 2 + load(0x10, 3, 5)
+    inner = add(1, 10) * 4 + add(31, 6)  # 31 is -1
+    # mov 100, r6; inner; bne inner; body; br to the mov
+    def branch(distance, condition):
+        return struct.pack("<H", ((distance >> 4 & 31) << 11) | 0x580 | ((distance >> 1 & 7) << 4) | condition)
+    loop = mov(100, 6) + inner + branch(-len(inner), 10) + body
+    main += loop + branch(-len(loop), 5)
+    handler = store(0x24, 10) + load(0x10, 3, 4) + store(0x24, 4) + bytes.fromhex("e0074801")
+    assert len(main) <= 0x100
+    return elf(main.ljust(0x100, b"\0") + handler)
+
+
 def echo_program():
     # Unmask RLIN31 RX (122), leave reset, enable the receiver, and wait for input.
     main = (mov(0xffffb0f4) + store(0, 0) + mov(0xffce2040)
@@ -242,14 +262,51 @@ def process(args, root):
     assert result.stderr.endswith(b"ABBBBBBBBBBBBBB"), result
 
 
+def lifetime(args, root):
+    """The JIT of a machine lives as long as the machine: once and again, through a reset, and beside another machine."""
+    groups = []
+    # A loop of 100 rounds, then a jump out of the memory map
+    fault = elf(mov(100, 6) + struct.pack("<HH", (6 << 11) | (0x12 << 5) | 31, 0xfd80 | (7 << 4) | 10)
+                + mov(0x10000000) + bytes.fromhex("6100"))
+    for name, program, clocks, jit, divider in (
+            ("off", counting_program(1003), 30000, 0, 1), ("on", counting_program(1003), 30000, 1, 1),
+            ("long", counting_program(9001), 20000000, 1, 1), ("invalid", counting_program(1003), 30000, 1, 0),
+            ("fault", fault, 30000, 1, 1)):
+        group = machine(root, name, args.memory, program, clocks, divider)
+        config = group[group.index("-d") + 1]
+        config.write_text(config.read_text() + f"DEVICE_CONFIG_RH850_JIT {jit}\n")
+        groups.append(group)
+    subprocess.run([args.lifetime, *(word for group in groups for word in group)], cwd=root, check=True, timeout=100)
+
+
+def batches(args, root):
+    """The devices see the same clocks when many instructions run between two ticks, in the interpreter and in the JIT."""
+    for period in (23, 67, 1003, 9001):
+        group = machine(root, "batches", args.memory, counting_program(period), 3000000)
+        config = group[group.index("-d") + 1]
+        original = config.read_text()
+        outputs = []
+        for setting in ("MAX_BATCH_CLOCKS 1", "MAX_BATCH_CLOCKS 7", "MAX_BATCH_CLOCKS 8192", "MAX_BATCH_CLOCKS 8192\nJIT"):
+            jit = "DEVICE_CONFIG_RH850_JIT 1\n" if setting.endswith("JIT") else ""
+            config.write_text(original + "DEBUG_FUNC_" + setting.removesuffix("\nJIT") + "\n" + jit)
+            result = subprocess.run([args.host, *group[1:7], group[-1]], cwd=root, capture_output=True, timeout=60)
+            assert result.returncode == 1 and b"EXIT for timeout(" in result.stdout, result
+            outputs.append(result.stderr)
+        assert len(outputs[0]) > 500 and len(set(outputs[0])) > 16, (period, len(outputs[0]))
+        assert all(output == outputs[0] for output in outputs), (period, [len(output) for output in outputs])
+        print(f"period {period}: {len(outputs[0])} bytes, equal")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("host", type=Path)
     parser.add_argument("memory", type=Path)
-    parser.add_argument("case", choices=["console", "pair", "refusals", "mixed", "references", "process"])
-    for option in ("endpoint", "module", "stm32", "stm32-module", "device", "time-check", "reference"):
+    parser.add_argument("case", choices=["console", "pair", "refusals", "mixed", "references", "process", "batches",
+                                        "lifetime"])
+    for option in ("endpoint", "module", "stm32", "stm32-module", "device", "time-check", "reference", "lifetime"):
         parser.add_argument("--" + option, type=Path)
     args = parser.parse_args()
-    cases = dict(console=console, pair=pair, refusals=refusals, mixed=mixed, references=references, process=process)
+    cases = dict(console=console, pair=pair, refusals=refusals, mixed=mixed, references=references, process=process,
+                 batches=batches, lifetime=lifetime)
     with tempfile.TemporaryDirectory(dir=Path.cwd()) as directory:
         cases[args.case](args, Path(directory))

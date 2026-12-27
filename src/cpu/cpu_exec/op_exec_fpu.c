@@ -121,6 +121,7 @@ static bool finish(TargetCoreType *cpu, uint32 flags)
     } else {
         sys[SYS_REG_FPEC] = 1;
         intc_raise_exception(cpu->core_id, ExceptionId_FPI);
+        virtual_cpu.target_state.devices_need_tick[cpu->core_id] = TRUE;    /* they accept it */
         cpu->reg.pc += 4;
     }
     return false;

@@ -48,6 +48,9 @@
 #include "std_device_ops.h"
 #include "athrill_device.h"
 #include "hakoniwa/athrill_hakoniwa.h"
+#ifdef ATHRILL_ENABLE_JIT
+#include "cpu/jit/rh850_jit.h"
+#endif
 #ifdef SERIAL_FIFO_ENABLE
 #include "serial_fifo.h"
 #endif /* SERIAL_FIFO_ENABLE */
@@ -144,6 +147,11 @@ void target_machine_finish(void)
 void target_machine_destroy(void)
 {
 	destroy_devices(&virtual_cpu.target_state.device);
+#ifdef ATHRILL_ENABLE_JIT
+	for (CoreIdType i = 0; i < CPU_CONFIG_CORE_NUM; i++) {
+		rh850_jit_destroy(&virtual_cpu, i);
+	}
+#endif
 }
 #endif
 
