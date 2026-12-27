@@ -50,10 +50,18 @@
 
 #define PSW_FLAGS_MASK		0x0000001FU
 
+static bool is_fp_register(uint32 regid, uint32 selid)
+{
+	return selid == SYS_GRP_CPU && regid >= SYS_REG_FPSR && regid <= SYS_REG_FPEC;
+}
+
 static bool sys_reg_access_has_permission(TargetCoreType *cpu, uint32 regid, uint32 selid)
 {
 
-	/* PSW  */
+	/* PSW and the three user-accessible FPSR views */
+	if (selid == SYS_GRP_CPU && regid >= SYS_REG_FPST && regid <= SYS_REG_FPCFG) {
+		return TRUE;
+	}
 	if (((selid == SYS_GRP_CPU) && (regid == SYS_REG_PSW))) {
 		return TRUE;
 	}
@@ -100,6 +108,7 @@ int op_exec_ldsr(TargetCoreType *cpu)
 		return -1;
 	}
 
+	if (is_fp_register(regid, selid) && !fpu_check_cu0(cpu)) return -1;
 	/* PIE check */
 	if (!sys_reg_access_has_permission(cpu, regid, selid)) {
 		return op_raise_pie(cpu);
@@ -111,7 +120,13 @@ int op_exec_ldsr(TargetCoreType *cpu)
 		return -1;
 	}
 
-	if ((selid == SYS_GRP_2) && (regid == SYS_REG_ISPR)) {
+	if (selid == SYS_GRP_CPU && regid == SYS_REG_FPEC) {
+		if (*sysreg && !(cpu->reg.r[reg2] & 1)) {
+			*sysreg = 0;
+			intc_cancel_fpi(cpu->core_id);
+		}
+	}
+	else if ((selid == SYS_GRP_2) && (regid == SYS_REG_ISPR)) {
 		if (CPU_ISSET_INTCFG_ISPC(cpu)) {
 			*sysreg = cpu->reg.r[reg2];
 		}
@@ -164,6 +179,7 @@ int op_exec_stsr(TargetCoreType *cpu)
 		return -1;
 	}
 
+	if (is_fp_register(regid, selid) && !fpu_check_cu0(cpu)) return -1;
 	/* PIE check */
 	if (!sys_reg_access_has_permission(cpu, regid, selid)) {
 		return op_raise_pie(cpu);

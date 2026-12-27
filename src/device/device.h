@@ -127,5 +127,6 @@ extern void intc_clr_fe(CoreIdType core_id);
 extern void intc_clr_ei(CoreIdType core_id);
 
 extern int intc_raise_exception(CoreIdType coreId, ExceptionIdType exno);
+extern void intc_cancel_fpi(CoreIdType coreId);
 
 #endif /* _DEVICE_H_ */

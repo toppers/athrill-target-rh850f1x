@@ -166,7 +166,31 @@ int intc_raise_exception(CoreIdType coreId, ExceptionIdType exno)
 	intc_enqueue(&intc_control[coreId].exception_queue[level].pending, req);
 	intc_control[coreId].cpu->is_halt = FALSE;
 
+	/* Synchronous FP faults preempt even a running interrupt. */
+	if (exno == ExceptionId_FPP || exno == ExceptionId_UCPOP) {
+		ExceptionControllerType *controller = &intc_control[coreId];
+		if (controller->current_exception != NULL) {
+			controller->current_exception->data.status = ExceptionRequestStatus_WAITING;
+		}
+		req->data.status = ExceptionRequestStatus_RUNNING;
+		controller->current_exception = req;
+		raise_Exception(controller, req);
+	}
 	return 0;
+}
+
+void intc_cancel_fpi(CoreIdType coreId)
+{
+	ExceptionControllerType *controller = &virtual_cpu.target_state.device.intc.control[coreId];
+	IntcPriorityLevelType level = intc_control_register_op.get_exception_priority_level(coreId, ExceptionId_FPI);
+	ExceptionRequestHeaderType *queue = &controller->exception_queue[level].pending;
+	ExceptionRequestEntryType *req;
+	ListEntry_Foreach(queue, req) {
+		if (req->data.exno == ExceptionId_FPI && req->data.status == ExceptionRequestStatus_RUNNABLE) {
+			intc_dequeue(queue, req);
+			break;
+		}
+	}
 }
 
 static void intc_finish_exception(CoreIdType coreId, ExceptionLevelType level)
@@ -246,6 +270,9 @@ static void raise_Exception(ExceptionControllerType *controller, ExceptionReques
 	cpu_clear_link(cpu);
 	if (exception->data.exno == ExceptionId_UserIntr) {
 		hook_UserIntr_Raised(controller, exception);
+	}
+	if (exception->data.exno == ExceptionId_FPI) {
+		sys_get_cpu_base(&cpu->reg)->r[SYS_REG_FPEC] = 0;
 	}
 
 	if (exception->data.req->level == ExceptionLevel_FE) {
@@ -331,6 +358,10 @@ static ExceptionRequestEntryType* judge_pending_Exception(ExceptionControllerTyp
 		 * すでに実行中の例外よりも新規のものの方が高ければ，検索する．
 		 */
 		ListEntry_Foreach(&controller->exception_queue[level].pending, req) {
+			if (req->data.exno == ExceptionId_FPI && req->data.status == ExceptionRequestStatus_RUNNABLE &&
+					(CPU_ISSET_ID(&controller->cpu->reg) || CPU_ISSET_NP(&controller->cpu->reg))) {
+				continue;
+			}
 #ifdef USER_INTR_PMR_BUGFIX
 			if (req->data.exno == ExceptionId_UserIntr) {
 				if (is_cpu_mask_UserIntr(req) == TRUE) {

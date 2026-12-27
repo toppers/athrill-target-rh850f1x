@@ -471,6 +471,7 @@ extern uint32 cpu_get_pc(const TargetCoreType *core);
 extern uint32 cpu_get_sp(const TargetCoreType *core);
 
 extern void fpu_sync_sysreg(TargetCoreType *cpu, uint32 regid, uint32 selid);
+extern std_bool fpu_check_cu0(TargetCoreType *cpu);
 
 #define SYS_ISSET_BIT(data32p, bitpos)                  ( (*(data32p)) & (1U << (bitpos)) )
 #define SYS_SET_BIT(data32p, bitpos)    \

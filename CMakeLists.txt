@@ -133,6 +133,7 @@ target_include_directories(athrill_cui PRIVATE "${ATHRILL_SRC_DIR}/lib/dwarf" "$
 athrill_rh850_configure_target(athrill_cui)
 
 add_library(athrill_rh850_cpu STATIC
+    ${ATHRILL_TARGET_SOURCE_DIR}/cpu/cpu_exec/soft_float.c
     ${ATHRILL_TARGET_SOURCE_DIR}/cpu/cpu_dec/op_dec.c ${ATHRILL_TARGET_SOURCE_DIR}/cpu/cpu_dec/op_parse.c ${ATHRILL_TARGET_SOURCE_DIR}/cpu/cpu_dec/op_parse_private.c
     ${ATHRILL_TARGET_SOURCE_DIR}/cpu/cpu_exec/op_exec.c ${ATHRILL_TARGET_SOURCE_DIR}/cpu/cpu_exec/op_exec_bit.c ${ATHRILL_TARGET_SOURCE_DIR}/cpu/cpu_exec/op_exec_branch.c ${ATHRILL_TARGET_SOURCE_DIR}/cpu/cpu_exec/op_exec_branch_rh850.c ${ATHRILL_TARGET_SOURCE_DIR}/cpu/cpu_exec/op_exec_dbg.c ${ATHRILL_TARGET_SOURCE_DIR}/cpu/cpu_exec/op_exec_div.c ${ATHRILL_TARGET_SOURCE_DIR}/cpu/cpu_exec/op_exec_logic.c ${ATHRILL_TARGET_SOURCE_DIR}/cpu/cpu_exec/op_exec_arithm.c ${ATHRILL_TARGET_SOURCE_DIR}/cpu/cpu_exec/op_exec_arithm_rh850.c ${ATHRILL_TARGET_SOURCE_DIR}/cpu/cpu_exec/op_exec_store.c ${ATHRILL_TARGET_SOURCE_DIR}/cpu/cpu_exec/op_exec_store_rh850.c ${ATHRILL_TARGET_SOURCE_DIR}/cpu/cpu_exec/op_exec_load.c ${ATHRILL_TARGET_SOURCE_DIR}/cpu/cpu_exec/op_exec_load_rh850.c ${ATHRILL_TARGET_SOURCE_DIR}/cpu/cpu_exec/op_exec_spec.c ${ATHRILL_TARGET_SOURCE_DIR}/cpu/cpu_exec/op_exec_spec_rh850.c ${ATHRILL_TARGET_SOURCE_DIR}/cpu/cpu_exec/op_exec_fpu.c ${ATHRILL_TARGET_SOURCE_DIR}/cpu/cpu_exec/op_exec_sat.c
     ${ATHRILL_TARGET_SOURCE_DIR}/cpu/config/cpu_config.c ${ATHRILL_SRC_DIR}/lib/dbg_log.c ${ATHRILL_TARGET_SOURCE_DIR}/cpu/mpu/target/target_mpu_common.c ${ATHRILL_TARGET_SOURCE_DIR}/cpu/mpu/target/rh850f1k/target_mpu_mei.c ${ATHRILL_TARGET_SOURCE_DIR}/cpu/mpu/target/rh850f1k/target_mpu.c)
@@ -261,6 +262,20 @@ if(BUILD_TESTING)
             "${CMAKE_CURRENT_SOURCE_DIR}/test/insn/cases.txt"
             "${CMAKE_CURRENT_SOURCE_DIR}/test/insn/known.txt")
         set_tests_properties(rh850-insn PROPERTIES TIMEOUT 30)
+        add_executable(rh850-float-test test/insn/float_test.c)
+        add_executable(rh850-float-host EXCLUDE_FROM_ALL test/insn/float_host.c)
+        foreach(_float_target rh850-float-test rh850-float-host)
+            target_include_directories(${_float_target} PRIVATE
+                $<TARGET_PROPERTY:athrill_rh850_cpu,INCLUDE_DIRECTORIES>)
+            athrill_rh850_configure_target(${_float_target})
+            target_link_libraries(${_float_target} PRIVATE ${_athrill_link})
+        endforeach()
+        if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
+            target_compile_options(rh850-float-host PRIVATE -frounding-math)
+        elseif(MSVC)
+            target_compile_options(rh850-float-host PRIVATE /fp:strict)
+        endif()
+        add_test(NAME rh850-float-test COMMAND rh850-float-test)
     endif()
     if(RH850_ENABLE_DEVICE_BUS_CAN)
         set(RH850_CAN_TEST_BUS_DIR "${ATHRILL_DEVICE_DIR}/src/bus"

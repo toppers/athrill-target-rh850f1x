@@ -105,28 +105,6 @@ static void gone(unsigned line)
 	}
 }
 
-/*
- * The interpreter leaves these to the host, and known.txt holds what an Arm host does. An x86 host
- * gives other flags or another value for the conversions and 0 / 0.
- * When the interpreter decides them itself, take the form out of here.
- */
-static bool host_decides(const char *name)
-{
-#if defined(__i386__) || defined(__x86_64__) || defined(_M_X64)
-	static const char *const conversions[] = {
-		"CVTF_SUW_F", "CVTF_SW_F", "FLOORF_SUL_F", "TRNCF_SUL_F", "TRNCF_SUW_F", "TRNCF_SW_F"
-	};
-	for (unsigned i = 0; i < sizeof(conversions) / sizeof(conversions[0]); i++) {
-		if (!strcmp(name, conversions[i])) {
-			return TRUE;
-		}
-	}
-	return !strcmp(name, "DIVF_S_F") && !cpu.reg.r[1] && !cpu.reg.r[2];
-#else
-	return FALSE;
-#endif
-}
-
 static void assign(char *list, CpuRegisterType *reg, uint8 *memory)
 {
 	while (*list != '-') {
@@ -185,13 +163,6 @@ static void compare(unsigned line, const char *name, uint32 mask)
 	}
 }
 
-static void skip(unsigned line)
-{
-	while (pending && strtoul(saved, NULL, 10) == line) {
-		pending = record(saved, sizeof(saved), known);
-	}
-}
-
 static void run(unsigned line, char *row)
 {
 	char name[40], input[512], output[512], bytes[20];
@@ -224,10 +195,6 @@ static void run(unsigned line, char *row)
 	cpu.decoded_code = &decoded;
 	cpu.reg.pc = pc;
 	assign(input, &cpu.reg, ram);
-	if (host_decides(name)) {
-		skip(line);
-		return;
-	}
 	expected = cpu.reg;
 	expected.pc = next;
 	memcpy(expected_ram, ram, RAM_SIZE);

@@ -96,6 +96,10 @@ bool cpu_illegal_access(CoreIdType core_id)
 	}
 
 	switch (virtual_cpu.cores[core_id].core.current_code_exception.exception_type) {
+	case ExceptionId_FPP:
+	case ExceptionId_UCPOP:
+		intc_raise_exception(core_id, virtual_cpu.cores[core_id].core.current_code_exception.exception_type);
+		break;
 	case ExceptionId_PIE:
 		intc_raise_exception(core_id, ExceptionId_PIE);
 		break;
