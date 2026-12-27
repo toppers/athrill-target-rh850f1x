@@ -39,6 +39,7 @@
  *
  *  $Id$
  */
+#include "cpu.h"
 #include "intc_user.h"
 
 #if 0
@@ -54,9 +55,9 @@ do { \
 
 static void common_raise_user_intr(uint32 intno, uint32 coreId);
 
-void device_init_intc_UserIntr(CoreIdType coreId)
+void device_init_intc_UserIntr(ExceptionControllerType *controller)
 {
-	List_Init(&intc_control[coreId].user_queue.pending, ExceptionRequestEntryType, 512U);
+	List_Init(&controller->user_queue.pending, ExceptionRequestEntryType, 512U);
 	return;
 }
 
@@ -81,32 +82,31 @@ int intc_raise_intr(uint32 intno)
 }
 
 
-static ExceptionRequestEntryType *judge_mask_and_priority_UserIntr(CoreIdType coreId);
-static void judge_cpu_mask_UserIntr(ExceptionRequestEntryType *candidate);
+static ExceptionRequestEntryType *judge_mask_and_priority_UserIntr(ExceptionControllerType *controller, CoreIdType coreId);
+static void judge_cpu_mask_UserIntr(ExceptionControllerType *controller, ExceptionRequestEntryType *candidate);
 
-void judge_pending_UserIntr(CoreIdType coreId)
+void judge_pending_UserIntr(ExceptionControllerType *controller, CoreIdType coreId)
 {
 	ExceptionRequestEntryType *candidate;
 
-	candidate = judge_mask_and_priority_UserIntr(coreId);
+	candidate = judge_mask_and_priority_UserIntr(controller, coreId);
 	if (candidate != NULL) {
 		DBG_IPRINTF(candidate->data.intno, 35,
 				("%s() candidate=0x%x\n", __FUNCTION__, candidate));
-		judge_cpu_mask_UserIntr(candidate);
+		judge_cpu_mask_UserIntr(controller, candidate);
 	}
 
 	return;
 }
 
-void hook_UserIntr_Raised(const ExceptionRequestEntryType *exception)
+void hook_UserIntr_Raised(ExceptionControllerType *controller, const ExceptionRequestEntryType *exception)
 {
 	CoreIdType coreId = exception->data.coreId;
 	ExceptionRequestEntryType *req;
 	bool req_found = FALSE;
-	ListEntry_Foreach(&intc_control[coreId].user_queue.pending, req) {
+	ListEntry_Foreach(&controller->user_queue.pending, req) {
 		if (req->data.intno == exception->data.intno) {
-			ListEntry_RemoveEntry(&intc_control[coreId].user_queue.pending, req);
-			ListEntry_Free(&intc_control[coreId].user_queue.pending, req);
+			intc_dequeue(&controller->user_queue.pending, req);
 			//DBG_PRINTF(("%s() pending user req removed candidate=0x%x\n", __FUNCTION__, req);
 			DBG_IPRINTF(exception->data.intno, 35,
 					("%s() pending user req removed candidate=0x%x\n", __FUNCTION__, req));
@@ -129,6 +129,7 @@ void hook_UserIntr_Raised(const ExceptionRequestEntryType *exception)
 
 static void common_raise_user_intr(uint32 intno, uint32 coreId)
 {
+	ExceptionControllerType *intc_control = virtual_cpu.target_state.device.intc.control;
 	ExceptionRequestEntryType *req;
 
 	if (intc_control_register_op.isset_user_intr_reqflag(coreId, intno)) {
@@ -143,21 +144,21 @@ static void common_raise_user_intr(uint32 intno, uint32 coreId)
 	req->data.exno = ExceptionId_UserIntr;
 	req->data.intno = intno;
 	req->data.priority_degree = intc_control_register_op.get_exception_priority_degree(coreId, ExceptionId_UserIntr, intno);
-	ListEntry_AddEntry(&intc_control[coreId].user_queue.pending, req);
+	intc_enqueue(&intc_control[coreId].user_queue.pending, req);
 
 	intc_control_register_op.set_user_intr_reqflag(req->data.coreId, req->data.intno, TRUE);
 	return;
 }
 
-static ExceptionRequestEntryType *judge_mask_and_priority_UserIntr(CoreIdType coreId)
+static ExceptionRequestEntryType *judge_mask_and_priority_UserIntr(ExceptionControllerType *controller, CoreIdType coreId)
 {
 	ExceptionRequestEntryType *req;
 	ExceptionRequestEntryType *candidate = NULL;
 	uint32 tmp_degree;
 	uint32 mindegree = 0xFFFFFFFF;
 
-	DBG_PRINTF(("%s(): req_num=%u\n", __FUNCTION__,  intc_control[coreId].user_queue.pending.entry_num));
-	ListEntry_Foreach(&intc_control[coreId].user_queue.pending, req) {
+	DBG_PRINTF(("%s(): req_num=%u\n", __FUNCTION__,  controller->user_queue.pending.entry_num));
+	ListEntry_Foreach(&controller->user_queue.pending, req) {
 		//mask check
 		if (intc_control_register_op.is_user_intr_masked(coreId, req->data.intno)) {
 			continue;
@@ -184,7 +185,7 @@ static ExceptionRequestEntryType *judge_mask_and_priority_UserIntr(CoreIdType co
 		/*
 		 * マスクされている場合はHALT復帰しないので，ここで設定すべき
 		 */
-		intc_control[coreId].cpu->is_halt = FALSE;
+		controller->cpu->is_halt = FALSE;
 		DBG_IPRINTF(candidate->data.intno, 35, ("raise user interrupt\n"));
 	}
 	return candidate;
@@ -209,7 +210,7 @@ std_bool is_cpu_mask_UserIntr(ExceptionRequestEntryType *candidate)
 }
 
 
-static void judge_cpu_mask_UserIntr(ExceptionRequestEntryType *candidate)
+static void judge_cpu_mask_UserIntr(ExceptionControllerType *controller, ExceptionRequestEntryType *candidate)
 {
 	ASSERT(candidate->data.status == ExceptionRequestStatus_PENDING);
 	/*
@@ -244,10 +245,10 @@ static void judge_cpu_mask_UserIntr(ExceptionRequestEntryType *candidate)
 	 * system queue
 	 */
 	ExceptionRequestEntryType *exception;
-	ListEntry_Alloc(&intc_control[candidate->data.coreId].exception_queue[level].pending, ExceptionRequestEntryType, &exception);
+	ListEntry_Alloc(&controller->exception_queue[level].pending, ExceptionRequestEntryType, &exception);
 	exception->data = candidate->data;
-	ListEntry_AddEntry(&intc_control[candidate->data.coreId].exception_queue[level].pending, exception);
-	DBG_PRINTF(("%s() RAISED: level=%u mask_level = %u intr_level = %u req_num=%u\n", __FUNCTION__, level, mask_level, intr_level, intc_control[candidate->data.coreId].exception_queue[level].pending.entry_num));
+	intc_enqueue(&controller->exception_queue[level].pending, exception);
+	DBG_PRINTF(("%s() RAISED: level=%u mask_level = %u intr_level = %u req_num=%u\n", __FUNCTION__, level, mask_level, intr_level, controller->exception_queue[level].pending.entry_num));
 	return;
 }
 

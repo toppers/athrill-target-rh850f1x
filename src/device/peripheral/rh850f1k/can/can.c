@@ -106,9 +106,11 @@ void device_init_can(MpuAddressRegionType *region)
 
 	can_reset();
 	if (ret == STD_E_NOENT) {
+#ifdef RH850_ENABLE_MROS_CAN
 		can_rx_init(&can_bus_operation_impl_ros);
 		can_tx_init(&can_bus_operation_impl_ros);
 		can_bus_operation_impl_ros.init();
+#endif
 	}
 	else {
 #ifdef RH850_ENABLE_HAKO_CAN
@@ -116,9 +118,11 @@ void device_init_can(MpuAddressRegionType *region)
 		can_tx_init(&can_bus_operation_impl_hako);
 		can_bus_operation_impl_hako.init();
 #else
+#ifdef RH850_ENABLE_MROS_CAN
 		can_rx_init(&can_bus_operation_impl_ros);
 		can_tx_init(&can_bus_operation_impl_ros);
 		can_bus_operation_impl_ros.init();
+#endif
 #endif
 	}
 
@@ -199,3 +203,12 @@ static Std_ReturnType can_get_pointer(MpuAddressRegionType *region, CoreIdType c
 	return STD_E_OK;
 }
 
+
+
+void device_reset_can(void)
+{
+}
+
+void device_destroy_can(void)
+{
+}

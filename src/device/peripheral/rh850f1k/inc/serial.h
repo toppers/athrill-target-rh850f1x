@@ -104,7 +104,6 @@
 #define UDnCH4	4
 #define UDnCH5	5
 
-#define UDnChannelNum	4
 
 #define UDxCH_OFFSET	0x40
 #define RLIN_GET_CHANNEL(addr)		(((addr) - RLIN3x_BASE) / UDxCH_OFFSET)

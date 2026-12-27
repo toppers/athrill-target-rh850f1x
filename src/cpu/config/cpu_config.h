@@ -116,7 +116,9 @@ struct Rh850JitState;	/* cpu/jit/rh850_jit.h */
 
 /* What belongs to one machine beside the registers of its cores: virtual_cpu.target_state */
 #define ATHRILL_TARGET_CPU_CONTEXT
+#define ATHRILL_TARGET_DEVICE_CONTEXT
 typedef struct TargetCpuState {
+	OpDecodedCodeType	decoded_code[CPU_CONFIG_CORE_NUM];
 	Rh850DeviceStateType	device;
 	struct Rh850JitState	*jit[CPU_CONFIG_CORE_NUM];	/* NULL: the interpreter */
 } TargetCpuStateType;

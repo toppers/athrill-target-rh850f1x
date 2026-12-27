@@ -448,7 +448,7 @@ static inline CpuSystemRegisterDataType *sys_get_cpu_base(CpuRegisterType *reg) 
 }
 
 typedef struct {
-	bool				is_code_exception;
+	std_bool				is_code_exception;
 	ExceptionIdType		exception_type;
 } CodeExceptionType;
 
@@ -456,11 +456,11 @@ typedef struct {
 	uint32					real_elaps;
 	CoreIdType				core_id;
 	CpuRegisterType 		reg;
-	bool					is_halt;
+	std_bool					is_halt;
 	uint16 					*current_code;
 	OpDecodedCodeType		*decoded_code;
 	CodeExceptionType		current_code_exception;
-	bool					fatal_error;
+	std_bool					fatal_error;
 	TargetMpuType			mpu;
 } TargetCoreType;
 

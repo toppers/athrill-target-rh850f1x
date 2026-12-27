@@ -45,6 +45,7 @@
 #include "std_types.h"
 #include "loader/elf.h"
 
+#define ATHRILL_TARGET_MPU_INIT
 #define MPU_CONFIG_REGION_NUM		UINT_C(8)
 
 #define MPU_ADDRESS_REGION_INX_INTC1	(0U)
@@ -77,7 +78,5 @@
 #define MPU_ADDRESS_REGION_SIZE_INX_PH0		(0xFFF8E015 - 0xFFF80000)
 #define MPU_ADDRESS_REGION_SIZE_INX_PH1		(0xFFC340A0 - 0xFFA00004)
 #define MPU_ADDRESS_REGION_SIZE_INX_PH2		(1024U * 8U)
-
-extern uint8 memory_data_CAN[MPU_ADDRESS_REGION_SIZE_INX_CAN];
 
 #endif /* _MPU_CONFIG_H_ */

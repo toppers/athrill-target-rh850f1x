@@ -39,6 +39,30 @@ Set `ATHRILL_SOURCE_DIR` if the core is elsewhere. The Business Pack build entry
 
 Hakoniwa CAN transport is optional and defaults off. Enable it with `-DRH850_ENABLE_HAKO_CAN=ON -DATHRILL_ENABLE_HAKONIWA=ON`; the core's Hakoniwa PDU definition must provision all configured CAN channels. `HAKONIWA_PDU_REGISTRY_DIR` selects the sibling PDU registry checkout.
 
+## Several machines and the RH850 CPU module
+
+Build with a core that supports multiple machines. On macOS and Linux, this also builds the loadable CPU module.
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+  -DATHRILL_ENABLE_MULTI_INSTANCE=ON -DATHRILL_BUILD_CPU_MODULE=ON \
+  -DATHRILL_ENABLE_MROS=OFF
+cmake --build build -j3
+ctest --test-dir build --output-on-failure
+```
+
+Each `--machine` group has its own memory, devices, console and clock. This runs two programs in one process with a shared time window of 10 microseconds.
+
+```sh
+build/athrill3 --max-delay-usec 10 \
+  --machine -c1 -m memory.txt -d a.txt -t100000 --console-log a.out --log a.log a.elf \
+  --machine -c1 -m memory.txt -d b.txt -t200000 --console-log b.out --log b.log b.elf
+```
+
+For another target’s `athrill3`, insert `--cpu build/athrill-cpu-rh850f1x.so` after the RH850 group’s `--machine`. Build the host and modules from the same core checkout. The RH850 console uses RLIN31. Use `--console stdio` for one keyboard or `--console tcp` with `--console-port PORT` before the first group. Each machine’s log records its final clock. External device plugins, FIFO files, the legacy serial TCP server and GDB require a single process run without `--machine`.
+
+See [multi-instance operation](https://github.com/toppers/athrill/blob/cpp/docs/multi-instance.md) for shared time and module options.
+
 ## GDB remote debugging
 
 On POSIX hosts, this target enables `ATHRILL_ENABLE_GDB_RSP` by default when the core provides the GDB RSP target

@@ -104,12 +104,12 @@ typedef struct {
 	void (*reset_registers) (CoreIdType coreId);
 } IntcControlRegisterOperationType;
 
-extern IntcControlRegisterOperationType intc_control_register_op;
+extern const IntcControlRegisterOperationType intc_control_register_op;
 
 extern Std_ReturnType intc_hook_update_reg8(CoreIdType core_id, uint32 regaddr, uint8* data);
 extern Std_ReturnType intc_hook_update_reg16(CoreIdType core_id, uint32 regaddr, uint16* data);
 extern Std_ReturnType intc_hook_update_reg32(CoreIdType core_id, uint32 regaddr, uint32* data);
-extern MpuAddressRegionType *intc_region;
+
 
 typedef enum {
 	ExceptionUpdatePswOp_CLR = 0,
@@ -136,7 +136,7 @@ typedef struct {
 	ExceptionUpdatePswInfoType		info;
 } ExceptionType;
 
-extern ExceptionType exception_config[ExceptionId_Num];
+extern const ExceptionType exception_config[ExceptionId_Num];
 
 extern Std_ReturnType intc_get_pointer(MpuAddressRegionType *region, CoreIdType core_id, uint32 addr, uint8 **data);
 

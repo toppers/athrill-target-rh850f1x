@@ -47,26 +47,7 @@
 #include "cpuemu_ops.h"
 #include <stdio.h>
 
-typedef struct {
-	uint32 					received_counter;
-	uint16 					id;
-	uint16 					rx_intno;
-	uint16					tx_intno;
-	uint32					send_counter;
-	bool   					is_send_data;
-	uint8 					send_data;
-	DeviceExSerialOpType 	*ops;
-	DeviceClockType 		*dev_clock;
-	uint64					start_clock;
-	bool					is_send_enable;
-	bool					is_read_enable;
-	bool					is_reset_mode;
-	bool					is_send_start_intr;
-	bool					is_sending;
-	bool					is_receiving;
-} SerialDeviceType;
 
-static SerialDeviceType SerialDevice[UDnChannelNum];
 
 static Std_ReturnType serial_get_data8(MpuAddressRegionType *region, CoreIdType core_id, uint32 addr, uint8 *data);
 static Std_ReturnType serial_get_data16(MpuAddressRegionType *region, CoreIdType core_id, uint32 addr, uint16 *data);
@@ -76,7 +57,7 @@ static Std_ReturnType serial_put_data16(MpuAddressRegionType *region, CoreIdType
 static Std_ReturnType serial_put_data32(MpuAddressRegionType *region, CoreIdType core_id, uint32 addr, uint32 data);
 static Std_ReturnType serial_get_pointer(MpuAddressRegionType *region, CoreIdType core_id, uint32 addr, uint8 **data);
 
-MpuAddressRegionOperationType	serial_memory_operation = {
+const MpuAddressRegionOperationType	serial_memory_operation = {
 		.get_data8 		= 	serial_get_data8,
 		.get_data16		=	serial_get_data16,
 		.get_data32		=	serial_get_data32,
@@ -91,42 +72,39 @@ MpuAddressRegionOperationType	serial_memory_operation = {
 #define SERIAL_SEND_TIME_DEFAULT		100U
 #define SERIAL_RECEIVE_TIME_DEFAULT		1000U
 
-static uint32 serial_send_time = SERIAL_SEND_TIME_DEFAULT;
-static uint32 serial_receiv_time = SERIAL_SEND_TIME_DEFAULT;
-
-static MpuAddressRegionType *serial_region;
-
-
 void device_init_serial(MpuAddressRegionType *region)
 {
 	uint8 ch;
+	Rh850SerialStateType *state = &virtual_cpu.target_state.device.serial;
 
-	(void)cpuemu_get_devcfg_value("DEVICE_CONFIG_SERIAL_SEND_TIME", &serial_send_time);
-	(void)cpuemu_get_devcfg_value("DEVICE_CONFIG_SERIAL_RECIVE_TIME", &serial_receiv_time);
+	state->send_time = SERIAL_SEND_TIME_DEFAULT;
+	state->receive_time = SERIAL_SEND_TIME_DEFAULT;
+	(void)cpuemu_get_devcfg_value("DEVICE_CONFIG_SERIAL_SEND_TIME", &state->send_time);
+	(void)cpuemu_get_devcfg_value("DEVICE_CONFIG_SERIAL_RECIVE_TIME", &state->receive_time);
 
 	for (ch = 0; ch < UDnChannelNum; ch++) {
-		SerialDevice[ch].id = ch;
-		SerialDevice[ch].rx_intno = serial_rlin3x_get_rx_intno(ch);
-		SerialDevice[ch].tx_intno = serial_rlin3x_get_tx_intno(ch);
-		SerialDevice[ch].is_send_data = FALSE;
-		SerialDevice[ch].start_clock = 0U;
-		SerialDevice[ch].ops = NULL;
-		SerialDevice[ch].send_counter = 0U;
-		SerialDevice[ch].received_counter = 0U;
-		SerialDevice[ch].is_send_enable = FALSE;
-		SerialDevice[ch].is_read_enable = FALSE;
-		SerialDevice[ch].is_reset_mode = TRUE;
-		SerialDevice[ch].is_send_start_intr = TRUE;
-		SerialDevice[ch].is_sending = FALSE;
-		SerialDevice[ch].is_receiving = FALSE;
+		state->channels[ch].id = ch;
+		state->channels[ch].rx_intno = serial_rlin3x_get_rx_intno(ch);
+		state->channels[ch].tx_intno = serial_rlin3x_get_tx_intno(ch);
+		state->channels[ch].is_send_data = FALSE;
+		state->channels[ch].start_clock = 0U;
+		state->channels[ch].ops = NULL;
+		state->channels[ch].send_counter = 0U;
+		state->channels[ch].received_counter = 0U;
+		state->channels[ch].is_send_enable = FALSE;
+		state->channels[ch].is_read_enable = FALSE;
+		state->channels[ch].is_reset_mode = TRUE;
+		state->channels[ch].is_send_start_intr = TRUE;
+		state->channels[ch].is_sending = FALSE;
+		state->channels[ch].is_receiving = FALSE;
 	}
 
-	serial_region = region;
+	state->region = region;
 
 	return;
 }
 
-static void serial_receive(SerialDeviceType *serial)
+static void serial_receive(Rh850SerialStateType *state, SerialDeviceType *serial)
 {
 	uint8 data;
 	bool ret;
@@ -148,8 +126,8 @@ static void serial_receive(SerialDeviceType *serial)
 		if (ret == TRUE) {
 			serial->is_receiving = TRUE;
 			//受信データをセットする．
-			(void)serial_put_data8(serial_region, CPU_CONFIG_CORE_ID_0, (RLIN3xLURDRL(serial->id) & serial_region->mask), data);
-			serial->received_counter = serial_receiv_time;
+			(void)serial_put_data8(state->region, CPU_CONFIG_CORE_ID_0, (RLIN3xLURDRL(serial->id) & state->region->mask), data);
+			serial->received_counter = state->receive_time;
 		}
 	}
 	else {
@@ -165,7 +143,7 @@ static void serial_receive(SerialDeviceType *serial)
 	return;
 }
 
-static void serial_send(SerialDeviceType *serial)
+static void serial_send(Rh850SerialStateType *state, SerialDeviceType *serial)
 {
 	//送信の有効・無効確認
 	if (!(serial->is_send_enable)) {
@@ -181,7 +159,7 @@ static void serial_send(SerialDeviceType *serial)
 		if (serial->send_counter == 0U) {
 			//送信開始
 			//(void)serial->ops->putchar(serial->id, serial->send_data);
-			if (serial->ops->flush != NULL) {
+			if (serial->ops != NULL && serial->ops->flush != NULL) {
 				serial->ops->flush(serial->id);
 			}
 			serial->is_send_data = FALSE;
@@ -191,7 +169,7 @@ static void serial_send(SerialDeviceType *serial)
 			}
 			serial->send_counter++;
 		}
-		else if (serial->send_counter >= serial_send_time) {
+		else if (serial->send_counter >= state->send_time) {
 			//送信完了
 			if (!(serial->is_send_start_intr)) {
 				device_raise_int(serial->tx_intno);
@@ -213,29 +191,28 @@ static void serial_send(SerialDeviceType *serial)
 	return;
 }
 
-void device_do_serial(SerialDeviceType *serial)
-{
-	serial_receive(serial);
-	serial_send(serial);
-	return;
-}
-
 void device_supply_clock_serial(DeviceClockType *dev_clock)
 {
+	Rh850SerialStateType *state = &dev_clock->target_device->serial;
+	SerialDeviceType *serial = &state->channels[UDnCH1];
 
-	SerialDevice[UDnCH1].dev_clock = dev_clock;
-	device_do_serial(&SerialDevice[UDnCH1]);
-
-	return;
+	serial->dev_clock = dev_clock;
+	serial_receive(state, serial);
+	serial_send(state, serial);
+#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+	if (!dev_clock->target_device->process && (serial->is_receiving || serial->is_sending)) {
+		dev_clock->can_skip_clock = FALSE;
+	}
+#endif
 }
 
 void device_ex_serial_register_ops(uint8 channel, DeviceExSerialOpType *ops)
 {
-	SerialDevice[channel].ops = ops;
+	virtual_cpu.target_state.device.serial.channels[channel].ops = ops;
 	return;
 }
 
-static void serial_change_mode_reset(MpuAddressRegionType *region, uint8 ch)
+static void serial_change_mode_reset(Rh850SerialStateType *state, MpuAddressRegionType *region, uint8 ch)
 {
 	uint32 off;
 
@@ -244,29 +221,33 @@ static void serial_change_mode_reset(MpuAddressRegionType *region, uint8 ch)
 	/* RLN3nLST */
 	off = ((RLIN3xLST(ch)) - region->start);
 	*((uint8*)(&region->data[off])) = 0x00;
-	SerialDevice[ch].is_sending = FALSE;
-	SerialDevice[ch].is_receiving = FALSE;
+	state->channels[ch].is_sending = FALSE;
+	state->channels[ch].is_receiving = FALSE;
 
 	/* RLN3nLUOER */
 	off = (RLIN3xLUOER(ch) - region->start);
 	*((uint8*)(&region->data[off])) = 0x00;
-	SerialDevice[ch].is_read_enable = FALSE;
-	SerialDevice[ch].is_send_enable = FALSE;
+	state->channels[ch].is_read_enable = FALSE;
+	state->channels[ch].is_send_enable = FALSE;
 
-	SerialDevice[ch].received_counter = 0U;
-	SerialDevice[ch].send_counter = 0U;
+	state->channels[ch].received_counter = 0U;
+	state->channels[ch].send_counter = 0U;
 
 	return;
 }
 
 static Std_ReturnType serial_get_data8(MpuAddressRegionType *region, CoreIdType core_id, uint32 addr, uint8 *data)
 {
+	Rh850SerialStateType *state = &virtual_cpu.target_state.device.serial;
 	uint32 off = (addr - region->start);
 	uint8 ch = RLIN_GET_CHANNEL(addr);
+	if (ch >= UDnChannelNum) {
+		return STD_E_SEGV;
+	}
 
 	if (addr == RLIN3xLST(ch)) {
-		*data = ((RLIN3x_LST_GET_URS(SerialDevice[ch].is_receiving) << RLIN3x_LST_URS_BIT) |
-				(RLIN3x_LST_GET_UTS(SerialDevice[ch].is_sending) << RLIN3x_LST_UTS_BIT));
+		*data = ((RLIN3x_LST_GET_URS(state->channels[ch].is_receiving) << RLIN3x_LST_URS_BIT) |
+				(RLIN3x_LST_GET_UTS(state->channels[ch].is_sending) << RLIN3x_LST_UTS_BIT));
 	}
 	else {
 		*data = *((uint8*)(&region->data[off]));
@@ -288,31 +269,37 @@ static Std_ReturnType serial_get_data32(MpuAddressRegionType *region, CoreIdType
 }
 static Std_ReturnType serial_put_data8(MpuAddressRegionType *region, CoreIdType core_id, uint32 addr, uint8 data)
 {
+	Rh850SerialStateType *state = &virtual_cpu.target_state.device.serial;
 	uint32 off = (addr - region->start);
 	*((uint8*)(&region->data[off])) = data;
 	uint8 ch = RLIN_GET_CHANNEL(addr);
+	if (ch >= UDnChannelNum) {
+		return STD_E_SEGV;
+	}
 
 	if (addr == RLIN3xLUTDRL(ch)) {
-		SerialDevice[ch].send_data = data;;
-		SerialDevice[ch].is_send_data = TRUE;
-		(void)SerialDevice[ch].ops->putchar(SerialDevice[ch].id, SerialDevice[ch].send_data);
+		state->channels[ch].send_data = data;
+		state->channels[ch].is_send_data = TRUE;
+		if (state->channels[ch].ops != NULL) {
+			(void)state->channels[ch].ops->putchar(ch, data);
+		}
 	}
 	else if (addr == RLIN3xLCUC(ch)) {
 		off = (RLIN3xLMST(ch) - region->start);
 		*((uint8*)(&region->data[off])) = data;
-		SerialDevice[ch].is_reset_mode = RLIN_ISMODE_RESET(data);
-		if (SerialDevice[ch].is_reset_mode) {
-			serial_change_mode_reset(region, ch);
+		state->channels[ch].is_reset_mode = RLIN_ISMODE_RESET(data);
+		if (state->channels[ch].is_reset_mode) {
+			serial_change_mode_reset(state, region, ch);
 		}
 	}
 	else if (addr == RLIN3xLUOER(ch)) {
-		if (!(SerialDevice[ch].is_reset_mode)) {
-			SerialDevice[ch].is_read_enable = RLIN3x_LUOER_ISSET_UROE(data);
-			SerialDevice[ch].is_send_enable = RLIN3x_LUOER_ISSET_UTOE(data);
+		if (!(state->channels[ch].is_reset_mode)) {
+			state->channels[ch].is_read_enable = RLIN3x_LUOER_ISSET_UROE(data);
+			state->channels[ch].is_send_enable = RLIN3x_LUOER_ISSET_UTOE(data);
 		}
 	}
 	else if (addr == (RLIN3x_LUOR1(ch))) {
-		SerialDevice[ch].is_send_start_intr = RLIN3x_LUOR1_ISSET_SEND_START_INTR(data);
+		state->channels[ch].is_send_start_intr = RLIN3x_LUOR1_ISSET_SEND_START_INTR(data);
 	}
 
 
@@ -320,13 +307,17 @@ static Std_ReturnType serial_put_data8(MpuAddressRegionType *region, CoreIdType 
 }
 static Std_ReturnType serial_put_data16(MpuAddressRegionType *region, CoreIdType core_id, uint32 addr, uint16 data)
 {
+	Rh850SerialStateType *state = &virtual_cpu.target_state.device.serial;
 	uint32 off = (addr - region->start);
 	*((uint16*)(&region->data[off])) = data;
 	uint8 ch = RLIN_GET_CHANNEL(addr);
+	if (ch >= UDnChannelNum) {
+		return STD_E_SEGV;
+	}
 
 	if (addr == RLIN3xLUTDRL(ch)) {
-		SerialDevice[ch].send_data = (uint8)data;
-		SerialDevice[ch].is_send_data = TRUE;
+		state->channels[ch].send_data = (uint8)data;
+		state->channels[ch].is_send_data = TRUE;
 	}
 
 	return STD_E_OK;

@@ -55,7 +55,7 @@ typedef enum {
 } ExceptionRequestStatusType;
 
 typedef struct {
-	ExceptionType 				*req;
+	const ExceptionType 			*req;
 	ExceptionRequestStatusType	status;
 	uint32						coreId; // for multi core
 	uint32						exno;
@@ -78,7 +78,7 @@ typedef struct {
 	ExceptionRequestHeaderType 	pending;
 } UserIntrRequestQueueType;
 
-typedef struct {
+typedef struct ExceptionController {
 	/*
 	 * CPU
 	 */
@@ -98,7 +98,21 @@ typedef struct {
 	UserIntrRequestQueueType	user_queue;
 } ExceptionControllerType;
 
-extern ExceptionControllerType intc_control[CPU_CONFIG_CORE_NUM];;
+
+
+/* A running exception stays in its queue until the return instruction. */
+static inline void intc_enqueue(ExceptionRequestHeaderType *queue, ExceptionRequestEntryType *req)
+{
+	ListEntry_AddEntry(queue, req);
+	virtual_cpu.target_state.device.intc.pending++;
+}
+
+static inline void intc_dequeue(ExceptionRequestHeaderType *queue, ExceptionRequestEntryType *req)
+{
+	ListEntry_RemoveEntry(queue, req);
+	ListEntry_Free(queue, req);
+	virtual_cpu.target_state.device.intc.pending--;
+}
 
 //#define DEBUG_INTC
 #ifdef DEBUG_INTC

@@ -44,7 +44,7 @@
 #include "cpu_common/cpu_ops.h"
 
 
-void target_mpu_init(TargetCoreType *cpu)
+void rh850_core_mpu_init(TargetCoreType *cpu)
 {
 	uint8 index;
 

@@ -42,24 +42,24 @@
 #include "mpu.h"
 #include "cpu_config.h"
 #include "mpu_config.h"
+#include "cpu.h"
 
+#ifdef ATHRILL_ENABLE_MULTI_INSTANCE
+#define DEVICE_DATA(member) NULL
+#else
+#define DEVICE_DATA(member) virtual_cpu.target_state.device.registers.member
+#endif
 
-static uint8 memory_data_INTC1[MPU_ADDRESS_REGION_SIZE_INX_INTC1 * CPU_CONFIG_CORE_NUM];
-static uint8 memory_data_INTC2[MPU_ADDRESS_REGION_SIZE_INX_INTC2 * CPU_CONFIG_CORE_NUM];
-static uint8 memory_data_SERIAL[MPU_ADDRESS_REGION_SIZE_INX_SERIAL];
-static uint8 memory_data_CLOCK[MPU_ADDRESS_REGION_SIZE_INX_SERIAL];
-static uint8 memory_data_TIMER[MPU_ADDRESS_REGION_SIZE_INX_TIMER];
-static uint8 memory_data_PH0[MPU_ADDRESS_REGION_SIZE_INX_PH0];
-static uint8 memory_data_PH1[MPU_ADDRESS_REGION_SIZE_INX_PH1];
-
-
-extern MpuAddressRegionOperationType	serial_memory_operation;
-extern MpuAddressRegionOperationType	timer_memory_operation;
-extern MpuAddressRegionOperationType	intc_memory_operation;
-extern MpuAddressRegionOperationType	clock_memory_operation;
+extern const MpuAddressRegionOperationType	serial_memory_operation;
+extern const MpuAddressRegionOperationType	timer_memory_operation;
+extern const MpuAddressRegionOperationType	intc_memory_operation;
+extern const MpuAddressRegionOperationType	clock_memory_operation;
 extern MpuAddressRegionOperationType	can_memory_operation;
 
-MpuAddressMapType mpu_address_map = {
+/* The core's region API uses a writable pointer for the operations. */
+#define DEVICE_OPS(table) ((MpuAddressRegionOperationType *)&(table))
+
+ATHRILL_MPU_MAP_DEFINITION = {
 		.dynamic_map_num = 0,
 		.dynamic_map = NULL,
 		.map = {
@@ -73,8 +73,8 @@ MpuAddressMapType mpu_address_map = {
 						.start		= 0xFFFEEA00,
 						.size		= MPU_ADDRESS_REGION_SIZE_INX_INTC1,
 						.mask		= MPU_ADDRESS_REGION_MASK_PH,
-						.data		= memory_data_INTC1,
-						.ops		= &intc_memory_operation
+						.data		= DEVICE_DATA(intc1),
+						.ops		= DEVICE_OPS(intc_memory_operation)
 				},
 				/*
 				 * INDEX 2:DEVICE(割込みコントローラ(INTC2))
@@ -86,8 +86,8 @@ MpuAddressMapType mpu_address_map = {
 						.start		= 0xFFFFB000,
 						.size		= MPU_ADDRESS_REGION_SIZE_INX_INTC2,
 						.mask		= MPU_ADDRESS_REGION_MASK_PH,
-						.data		= memory_data_INTC2,
-						.ops		= &intc_memory_operation
+						.data		= DEVICE_DATA(intc2),
+						.ops		= DEVICE_OPS(intc_memory_operation)
 				},
 				/*
 				 * TIMER
@@ -99,8 +99,8 @@ MpuAddressMapType mpu_address_map = {
 						.start		= 0xFFE50000,
 						.size		= MPU_ADDRESS_REGION_SIZE_INX_TIMER,
 						.mask		= MPU_ADDRESS_REGION_MASK_PH,
-						.data		= memory_data_TIMER,
-						.ops		= &timer_memory_operation
+						.data		= DEVICE_DATA(timer),
+						.ops		= DEVICE_OPS(timer_memory_operation)
 				},
 
 				/*
@@ -113,14 +113,13 @@ MpuAddressMapType mpu_address_map = {
 						.start		= 0xFFCE2000,
 						.size		= MPU_ADDRESS_REGION_SIZE_INX_SERIAL,
 						.mask		= MPU_ADDRESS_REGION_MASK_PH,
-						.data		= memory_data_SERIAL,
-						.ops		= &serial_memory_operation
+						.data		= DEVICE_DATA(serial),
+						.ops		= DEVICE_OPS(serial_memory_operation)
 				},
 
 				/*
 				 * CAN
 				 */
-#ifdef	OS_LINUX
 				{
 						.type		= DEVICE,
 						.is_malloc	= FALSE,
@@ -128,10 +127,9 @@ MpuAddressMapType mpu_address_map = {
 						.start		= 0xFFD00000,
 						.size		= MPU_ADDRESS_REGION_SIZE_INX_CAN,
 						.mask		= MPU_ADDRESS_REGION_MASK_PH,
-						.data		= memory_data_CAN,
+						.data		= DEVICE_DATA(can),
 						.ops		= &can_memory_operation
 				},
-#endif
 
 				/*
 				 * CLKC
@@ -143,8 +141,8 @@ MpuAddressMapType mpu_address_map = {
 						.start		= 0xFFF81100,
 						.size		= MPU_ADDRESS_REGION_SIZE_INX_CLOCK,
 						.mask		= MPU_ADDRESS_REGION_MASK_PH,
-						.data		= memory_data_CLOCK,
-						.ops		= &clock_memory_operation
+						.data		= DEVICE_DATA(clock),
+						.ops		= DEVICE_OPS(clock_memory_operation)
 				},
 
 				/*
@@ -157,7 +155,7 @@ MpuAddressMapType mpu_address_map = {
 						.start		= 0xFFF80000,
 						.size		= MPU_ADDRESS_REGION_SIZE_INX_PH0,
 						.mask		= MPU_ADDRESS_REGION_MASK_PH,
-						.data		= memory_data_PH0,
+						.data		= DEVICE_DATA(ph0),
 						.ops		= &default_memory_operation
 				},
 				/*
@@ -170,9 +168,25 @@ MpuAddressMapType mpu_address_map = {
 						.start		= 0xFFA00004,
 						.size		= MPU_ADDRESS_REGION_SIZE_INX_PH1,
 						.mask		= MPU_ADDRESS_REGION_MASK_PH,
-						.data		= memory_data_PH1,
+						.data		= DEVICE_DATA(ph1),
 						.ops		= &default_memory_operation
 				},
 
 		}
 };
+
+#ifdef ATHRILL_ENABLE_MULTI_INSTANCE
+void target_mpu_init(MpuAddressMapType *map)
+{
+	Rh850RegisterMemoryType *memory = &virtual_cpu.target_state.device.registers;
+
+	map->map[MPU_ADDRESS_REGION_INX_INTC1].data = memory->intc1;
+	map->map[MPU_ADDRESS_REGION_INX_INTC2].data = memory->intc2;
+	map->map[MPU_ADDRESS_REGION_INX_TIMER].data = memory->timer;
+	map->map[MPU_ADDRESS_REGION_INX_SERIAL].data = memory->serial;
+	map->map[MPU_ADDRESS_REGION_INX_CAN].data = memory->can;
+	map->map[MPU_ADDRESS_REGION_INX_CLOCK].data = memory->clock;
+	map->map[MPU_ADDRESS_REGION_INX_PH0].data = memory->ph0;
+	map->map[MPU_ADDRESS_REGION_INX_PH1].data = memory->ph1;
+}
+#endif

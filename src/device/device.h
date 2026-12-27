@@ -55,6 +55,8 @@
 extern void device_init_intc(CpuType *cpu, MpuAddressRegionType *region);
 extern void device_init_timer(MpuAddressRegionType *region);
 extern void device_init_serial(MpuAddressRegionType *region);
+extern void device_destroy_intc(Rh850IntcStateType *intc);
+extern void device_destroy_can(void);
 extern void device_init_can(MpuAddressRegionType *region);
 extern void device_init_clock(MpuAddressRegionType *region);
 extern void device_init_digital(MpuAddressRegionType *region);
@@ -71,6 +73,8 @@ extern void device_supply_clock_digital(DeviceClockType *dev_clock);
 /*
  * 割込み関数
  */
+extern void dbg_serial_destroy(Rh850DebuggerStateType *debugger);
+extern void dbg_serial_destroy_tcp(Rh850DebuggerStateType *debugger);
 extern void device_raise_int(uint16 intno);
 
 /*

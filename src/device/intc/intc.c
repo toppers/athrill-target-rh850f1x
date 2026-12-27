@@ -39,22 +39,65 @@
  *
  *  $Id$
  */
+#include "cpu.h"
 #include "intc.h"
 #include "intc_user.h"
 #include "std_device_ops.h"
 #include "cpu_common/cpu_ops.h"
 
-ExceptionControllerType intc_control[CPU_CONFIG_CORE_NUM];
-static ExceptionRequestEntryType* judge_pending_Exception(CoreIdType coreId);
-static void raise_Exception(ExceptionRequestEntryType *exception);
 
+static ExceptionRequestEntryType* judge_pending_Exception(ExceptionControllerType *controller, CoreIdType coreId);
+static void raise_Exception(ExceptionControllerType *controller, ExceptionRequestEntryType *exception);
+
+
+static void free_requests(ExceptionRequestEntryType *entry)
+{
+	while (entry != NULL) {
+		ExceptionRequestEntryType *next = entry;
+		ListEntry_Remove(entry, next);
+		free(next);
+	}
+}
+
+static void destroy_queue(ExceptionRequestHeaderType *queue)
+{
+	free_requests(queue->entries);
+	free_requests(queue->free);
+	queue->entries = NULL;
+	queue->free = NULL;
+}
+
+void device_destroy_intc(Rh850IntcStateType *intc)
+{
+	if (intc->control == NULL) {
+		return;
+	}
+	for (CoreIdType id = 0; id < CPU_CONFIG_CORE_NUM; id++) {
+		ExceptionControllerType *controller = &intc->control[id];
+		destroy_queue(&controller->user_queue.pending);
+		for (int level = 0; level < IntcPriorityLevel_Num; level++) {
+			destroy_queue(&controller->exception_queue[level].pending);
+		}
+	}
+	free(intc->control);
+	intc->control = NULL;
+	intc->pending = 0;
+}
 
 void device_init_intc(CpuType *cpu, MpuAddressRegionType *region)
 {
+	Rh850DeviceStateType *device = &cpu->target_state.device;
+	ExceptionControllerType *intc_control = calloc(CPU_CONFIG_CORE_NUM, sizeof(*intc_control));
+	if (intc_control == NULL) {
+		device->failed = TRUE;
+		return;
+	}
+	device->intc.control = intc_control;
 	CoreIdType coreId = 0;
-	CoreIdType coreId_num = CPU_CONFIG_GET_CORE_ID_NUM();
+	CoreIdType coreId_num = cpu->core_id_num;
 
-	intc_region = region;
+	device->intc.region = region;
+	device->core_count = coreId_num;
 
 	/*
 	 * intc_controlの初期化
@@ -64,7 +107,7 @@ void device_init_intc(CpuType *cpu, MpuAddressRegionType *region)
 		intc_control_register_op.reset_registers(coreId);
 
 		intc_control[coreId].current_exception = NULL;
-		device_init_intc_UserIntr(coreId);
+		device_init_intc_UserIntr(&intc_control[coreId]);
 		IntcPriorityLevelType level;
 		for (level = IntcPriorityLevel_0; level < IntcPriorityLevel_Num; level++) {
 			List_Init(&intc_control[coreId].exception_queue[level].pending, ExceptionRequestEntryType, 512U);
@@ -76,8 +119,9 @@ void device_init_intc(CpuType *cpu, MpuAddressRegionType *region)
 
 void device_supply_clock_intc(DeviceClockType *dev_clock)
 {
+	ExceptionControllerType *intc_control = dev_clock->target_device->intc.control;
 	CoreIdType coreId;
-	CoreIdType coreId_num = CPU_CONFIG_GET_CORE_ID_NUM();
+	CoreIdType coreId_num = dev_clock->target_device->core_count;
 	ExceptionRequestEntryType *exception;
 
 #ifndef CPUEMU_CLOCK_BUG_FIX
@@ -86,11 +130,11 @@ void device_supply_clock_intc(DeviceClockType *dev_clock)
 #endif /* CPUEMU_CLOCK_BUG_FIX */
 
 	for (coreId = 0; coreId < coreId_num; coreId++) {
-		judge_pending_UserIntr(coreId);
-		exception = judge_pending_Exception(coreId);
+		judge_pending_UserIntr(&intc_control[coreId], coreId);
+		exception = judge_pending_Exception(&intc_control[coreId], coreId);
 		if (exception != NULL) {
 			//DBG_PRINTF(("%s() exp=0x%x\n", __FUNCTION__, exception);
-			raise_Exception(exception);
+			raise_Exception(&intc_control[coreId], exception);
 		}
 	}
 
@@ -107,6 +151,7 @@ void device_supply_clock_intc(DeviceClockType *dev_clock)
 
 int intc_raise_exception(CoreIdType coreId, ExceptionIdType exno)
 {
+	ExceptionControllerType *intc_control = virtual_cpu.target_state.device.intc.control;
 	ExceptionRequestEntryType *req;
 	IntcPriorityLevelType level = intc_control_register_op.get_exception_priority_level(coreId, exno);
 
@@ -118,25 +163,27 @@ int intc_raise_exception(CoreIdType coreId, ExceptionIdType exno)
 	req->data.exno = exno;
 	req->data.intno = 0;
 	req->data.priority_degree = intc_control_register_op.get_exception_priority_degree(coreId, exno, 0);
-	ListEntry_AddEntry(&intc_control[coreId].exception_queue[level].pending, req);
+	intc_enqueue(&intc_control[coreId].exception_queue[level].pending, req);
 	intc_control[coreId].cpu->is_halt = FALSE;
 
 	return 0;
 }
 void intc_clr_fe(CoreIdType coreId)
 {
+	ExceptionControllerType *intc_control = virtual_cpu.target_state.device.intc.control;
 	ExceptionRequestEntryType *exp = intc_control[coreId].current_exception;
 	if (exp == NULL) {
 		return;
 	}
 	IntcPriorityLevelType level = intc_control_register_op.get_exception_priority_level(coreId, exp->data.exno);
-	ListEntry_RemoveEntry(&intc_control[coreId].exception_queue[level].pending, exp);
+	intc_dequeue(&intc_control[coreId].exception_queue[level].pending, exp);
 	intc_control[coreId].current_exception = NULL;
 	return;
 }
 
 void intc_clr_ei(CoreIdType coreId)
 {
+	ExceptionControllerType *intc_control = virtual_cpu.target_state.device.intc.control;
 	ExceptionRequestEntryType *exp = intc_control[coreId].current_exception;
 	//DBG_PRINTF(("%s() : exp=0x%x\n", __FUNCTION__, exp);
 	if (exp == NULL) {
@@ -147,18 +194,18 @@ void intc_clr_ei(CoreIdType coreId)
 		intc_control_register_op.set_current_user_intr_priority_degree(coreId, exp->data.intno, FALSE);
 	}
 	IntcPriorityLevelType level = intc_control_register_op.get_exception_priority_level(coreId, exp->data.exno);
-	ListEntry_RemoveEntry(&intc_control[coreId].exception_queue[level].pending, exp);
+	intc_dequeue(&intc_control[coreId].exception_queue[level].pending, exp);
 	intc_control[coreId].current_exception = NULL;
 	return;
 }
 
 /* ----------------- static -------------------------------- */
 
-static bool can_raise_Exception(ExceptionRequestEntryType *exception);
+static bool can_raise_Exception(ExceptionControllerType *controller, ExceptionRequestEntryType *exception);
 
-static bool can_raise_Exception(ExceptionRequestEntryType *exception)
+static bool can_raise_Exception(ExceptionControllerType *controller, ExceptionRequestEntryType *exception)
 {
-	TargetCoreType *cpu = intc_control[exception->data.coreId].cpu;
+	TargetCoreType *cpu = controller->cpu;
 
 	/*
 	 * PSW.NP
@@ -179,16 +226,16 @@ static bool can_raise_Exception(ExceptionRequestEntryType *exception)
 	return TRUE;
 }
 
-static void raise_Exception(ExceptionRequestEntryType *exception)
+static void raise_Exception(ExceptionControllerType *controller, ExceptionRequestEntryType *exception)
 {
-	TargetCoreType *cpu = intc_control[exception->data.coreId].cpu;
+	TargetCoreType *cpu = controller->cpu;
 	uint32 wdata32;
 
-	ASSERT(exception == intc_control[exception->data.coreId].current_exception);
+	ASSERT(exception == controller->current_exception);
 	ASSERT(exception->data.status == ExceptionRequestStatus_RUNNING);
 
 	if (exception->data.exno == ExceptionId_UserIntr) {
-		hook_UserIntr_Raised(exception);
+		hook_UserIntr_Raised(controller, exception);
 	}
 
 	if (exception->data.req->level == ExceptionLevel_FE) {
@@ -241,14 +288,14 @@ static void raise_Exception(ExceptionRequestEntryType *exception)
 	else if (exception->data.req->info.UM == ExceptionUpdatePswOp_CLR) {
 		CPU_CLR_UM(&cpu->reg);
 	}
-	intc_control[exception->data.coreId].cpu->reg.pc = intc_control_register_op.get_exception_handler_addr(
+	controller->cpu->reg.pc = intc_control_register_op.get_exception_handler_addr(
 			exception->data.coreId, exception->data.exno, exception->data.intno);
-	intc_control[exception->data.coreId].cpu->is_halt = FALSE;
+	controller->cpu->is_halt = FALSE;
 	return;
 }
 
 
-static ExceptionRequestEntryType* judge_pending_Exception(CoreIdType coreId)
+static ExceptionRequestEntryType* judge_pending_Exception(ExceptionControllerType *controller, CoreIdType coreId)
 {
 	ExceptionRequestEntryType *req;
 	ExceptionRequestEntryType *candidate = NULL;
@@ -257,7 +304,7 @@ static ExceptionRequestEntryType* judge_pending_Exception(CoreIdType coreId)
 	uint32 tmpdgree;
 	uint32 mindegree = 0xFFFFFFFF;
 
-	candidate = intc_control[coreId].current_exception;
+	candidate = controller->current_exception;
 	if (candidate != NULL) {
 		//ASSERT(candidate->data.status == ExceptionRequestStatus_RUNNING);
 		DBG_PRINTF(("%s(): already raised exception:exno=%u intno=%u\n", __FUNCTION__, candidate->data.exno, candidate->data.intno));
@@ -270,11 +317,11 @@ static ExceptionRequestEntryType* judge_pending_Exception(CoreIdType coreId)
 	 * 同一優先レベルの場合は，優先度が高いものがキューに存在している可能性があるため打ち切らない．
 	 */
 	for (level = IntcPriorityLevel_0; level <= current_level; level++) {
-		//DBG_PRINTF(("level=%u current_level = %u req_num=%u\n", level, current_level, intc_control[coreId].exception_queue[level].pending.entry_num));
+		//DBG_PRINTF(("level=%u current_level = %u req_num=%u\n", level, current_level, controller->exception_queue[level].pending.entry_num));
 		/*
 		 * すでに実行中の例外よりも新規のものの方が高ければ，検索する．
 		 */
-		ListEntry_Foreach(&intc_control[coreId].exception_queue[level].pending, req) {
+		ListEntry_Foreach(&controller->exception_queue[level].pending, req) {
 #ifdef USER_INTR_PMR_BUGFIX
 			if (req->data.exno == ExceptionId_UserIntr) {
 				if (is_cpu_mask_UserIntr(req) == TRUE) {
@@ -289,7 +336,7 @@ static ExceptionRequestEntryType* judge_pending_Exception(CoreIdType coreId)
 				candidate = req;
 			}
 		}
-		if ((candidate == intc_control[coreId].current_exception)) {
+		if (candidate == controller->current_exception) {
 			continue;
 		}
 		if (candidate != NULL) {
@@ -297,7 +344,7 @@ static ExceptionRequestEntryType* judge_pending_Exception(CoreIdType coreId)
 		}
 	}
 
-	if ((candidate == NULL) || (candidate == intc_control[coreId].current_exception)) {
+	if ((candidate == NULL) || (candidate == controller->current_exception)) {
 		/*
 		 * 候補がない，または，現在実行中のものが最高優先度の場合
 		 */
@@ -309,23 +356,23 @@ static ExceptionRequestEntryType* judge_pending_Exception(CoreIdType coreId)
 		 * 多重割り込み復帰した場合は，新規割り込みではないため，割り込みを発生させない．
 		 */
 		candidate->data.status = ExceptionRequestStatus_RUNNING;
-		intc_control[coreId].current_exception = candidate;
+		controller->current_exception = candidate;
 		DBG_PRINTF(("%s(): can not raise because waiting  exp=0x%x\n", __FUNCTION__, candidate));
 		return NULL;
 	}
-	if (intc_control[coreId].current_exception != NULL) {
+	if (controller->current_exception != NULL) {
 		/*
 		 * 多重割り込みが発生したので，既存のものはWAITING状態にし，新規割り込みを発生させる
 		 */
-		intc_control[coreId].current_exception->data.status = ExceptionRequestStatus_WAITING;
-		//intc_control[coreId].current_exception = NULL;
+		controller->current_exception->data.status = ExceptionRequestStatus_WAITING;
+		//controller->current_exception = NULL;
 		DBG_PRINTF(("%s(): raise multi  exp=0x%x\n", __FUNCTION__, candidate));
 	}
 
-	if (can_raise_Exception(candidate)) {
+	if (can_raise_Exception(controller, candidate)) {
 		DBG_PRINTF(("%s(): raise exp=0x%x\n", __FUNCTION__, candidate));
 		candidate->data.status = ExceptionRequestStatus_RUNNING;
-		intc_control[coreId].current_exception = candidate;
+		controller->current_exception = candidate;
 #ifdef USER_INTR_PMR_BUGFIX
 		if (candidate->data.exno == ExceptionId_UserIntr) {
 			intc_control_register_op.set_user_intr_state_priority_degree_masked(candidate->data.coreId, FALSE);

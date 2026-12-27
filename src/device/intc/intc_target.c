@@ -41,7 +41,7 @@
  */
 #include "intc_target.h"
 
-MpuAddressRegionType *intc_region;
+
 
 static Std_ReturnType intc_get_data8(MpuAddressRegionType *region, CoreIdType core_id, uint32 addr, uint8 *data);
 static Std_ReturnType intc_get_data16(MpuAddressRegionType *region, CoreIdType core_id, uint32 addr, uint16 *data);
@@ -50,7 +50,7 @@ static Std_ReturnType intc_put_data8(MpuAddressRegionType *region, CoreIdType co
 static Std_ReturnType intc_put_data16(MpuAddressRegionType *region, CoreIdType core_id, uint32 addr, uint16 data);
 static Std_ReturnType intc_put_data32(MpuAddressRegionType *region, CoreIdType core_id, uint32 addr, uint32 data);
 
-MpuAddressRegionOperationType	intc_memory_operation = {
+const MpuAddressRegionOperationType	intc_memory_operation = {
 		.get_data8 		= 	intc_get_data8,
 		.get_data16		=	intc_get_data16,
 		.get_data32		=	intc_get_data32,

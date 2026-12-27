@@ -44,7 +44,7 @@
 
 #include "target_cpu.h"
 
-extern void target_mpu_init(TargetCoreType *cpu);
+extern void rh850_core_mpu_init(TargetCoreType *cpu);
 extern void target_mpu_set_config(TargetCoreType *cpu);
 extern bool target_mpu_has_permission(TargetCoreType *cpu, TargetMpuAccessType access_type, uint32 addr, uint32 size);
 extern void target_mpu_set_error(TargetCoreType *cpu);
