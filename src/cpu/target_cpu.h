@@ -458,12 +458,13 @@ typedef struct {
 	CpuRegisterType 		reg;
 	std_bool					is_halt;
 	uint16 					*current_code;
-	OpDecodedCodeType		*decoded_code;
+	OpDecodedCodeType		*decoded_code;	/* of the code cache, or uncached_code */
 	CodeExceptionType		current_code_exception;
 	std_bool					fatal_error;
 	TargetMpuType			mpu;
 	uint32					link_addr;
 	std_bool				link_valid;
+	OpDecodedCodeType		uncached_code;	/* the instruction, where the code cache has no place for it */
 } TargetCoreType;
 
 extern void cpu_clear_link(TargetCoreType *cpu);
