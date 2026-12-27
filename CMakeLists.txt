@@ -324,6 +324,8 @@ if(BUILD_TESTING)
         set(_machine_test Python3::Interpreter -B "${CMAKE_CURRENT_SOURCE_DIR}/test/machines.py"
             $<TARGET_FILE:athrill3> "${CMAKE_CURRENT_SOURCE_DIR}/params/rh850f1k/atk2-sc1/memory.txt")
         add_test(NAME rh850-process COMMAND ${_machine_test} process)
+        add_test(NAME rh850-batches COMMAND ${_machine_test} batches)
+        set_tests_properties(rh850-batches PROPERTIES TIMEOUT 120)
         if(ATHRILL_ENABLE_MULTI_INSTANCE)
             set(RH850_REFERENCE_DIR "" CACHE PATH "Optional RH850 reference programs")
             set(RH850_STM32_DIR "" CACHE PATH "STM32 checkout for the mixed machine test")

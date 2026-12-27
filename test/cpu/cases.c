@@ -531,6 +531,16 @@ static void expect_batch(const State *state, uint64 max_clocks, uint64 executed,
     exit(1);
 }
 
+/* The first instruction after a tick can already need the next one. */
+static void expect_after_first(const State *state, uint64 expected)
+{
+    uint64 executed = batch_after_first(state, 20);
+    if (executed == expected) return;
+    fprintf(stderr, "%llu instructions ran after the first one, %04x\n", (unsigned long long)executed,
+            state->rom[ENTRY / 2]);
+    exit(1);
+}
+
 /* Where a batch ends: at its limit, and after what the devices have to know. */
 static void batch_ends(void)
 {
@@ -548,9 +558,11 @@ static void batch_ends(void)
         start(&state, ends[i]);
         *cpu_get_sysreg2(&state.cpu.core.reg.sys, SYS_GRP_1, SYS_REG_SCBP) = RAM_BASE;
         expect_batch(&state, 20, 1, STD_E_OK);
+        expect_after_first(&state, 0);
     }
     start(&state, OpCodeId_SNOOZE_10);
     expect_batch(&state, 20, 20, STD_E_OK);
+    expect_after_first(&state, 20);
     start(&state, OpCodeId_STSR_9);
     expect_batch(&state, 20, 20, STD_E_OK);
     const OpCodeId accesses[] = { OpCodeId_LD_W_7, OpCodeId_ST_W_7 };
@@ -559,8 +571,10 @@ static void batch_ends(void)
         expect_batch(&state, 20, 20, STD_E_OK);
         state.cpu.core.reg.r[4] = PLLS;
         expect_batch(&state, 20, 1, STD_E_OK);
+        expect_after_first(&state, 0);
         state.cpu.core.reg.r[4] = RAM_BASE + RAM_SIZE;
         expect_batch(&state, 20, 1, STD_E_EXEC);
+        expect_after_first(&state, 0);
     }
     start(&state, OpCodeId_NOP_1);
     state.cpu.core.is_halt = TRUE;
@@ -876,6 +890,36 @@ static void exception_cases(void)
     }
 }
 
+/* The interrupt controller accepts FPI at the next tick, so the batch ends there. */
+static void fpi_case(void)
+{
+    State warm;
+    uint16 *code = prefix(&warm, OpCodeId_DIVF_S_F);
+    encode(code + 2, OpCodeId_ADD_1, 6, 13, 0);
+    encode(code + 3, OpCodeId_HALT_10, 0, 0, 0);
+    uint32 *sys = sys_get_cpu_base(&warm.cpu.core.reg)->r;
+    sys[SYS_REG_PSW] |= CU0;
+    sys[SYS_REG_FPSR] = 0x020100;
+    sys[SYS_REG_FPCFG] = 8;
+    warm.cpu.core.reg.r[5] = 0x3f800000;
+    warm.cpu.core.reg.r[6] = 0x3f800000;
+    State state = warm;
+    state.cpu.core.reg.r[5] = 0;
+    Result result = compare(&state, 20);
+    sys = sys_get_cpu_base(&result.state.cpu.core.reg)->r;
+    if (result.error || !result.state.cpu.core.is_halt || sys[SYS_REG_FPEC] != 1 ||
+        sys[SYS_REG_FPEPC] != ENTRY + 14 || result.state.fpi_clock != state.clock + 7) {
+        fprintf(stderr, "FPI was not raised at the division\n");
+        exit(1);
+    }
+    expect_batch(&warm, 20, 9, STD_E_OK);
+    expect_batch(&state, 20, 7, STD_E_OK);
+    state.cpu.core.reg.pc = ENTRY + 14;
+    expect_after_first(&state, 0);
+    state.cpu.core.reg.pc = ENTRY;
+    warm_batch(&warm, &state, 20, 1);
+}
+
 static void alignment_cases(void)
 {
     const OpCodeId ids[] = { OpCodeId_LD_W_7, OpCodeId_ST_W_7, OpCodeId_LD_W_14, OpCodeId_ST_W_14 };
@@ -1071,6 +1115,7 @@ int main(void)
     flag_cases();
     late_exit();
     exception_cases();
+    fpi_case();
     alignment_cases();
     link_cases();
     control_cases();

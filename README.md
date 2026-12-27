@@ -40,6 +40,20 @@ Set `ATHRILL_SOURCE_DIR` if the core is elsewhere. The Business Pack build entry
 
 Hakoniwa CAN transport is optional and defaults off. Enable it with `-DRH850_ENABLE_HAKO_CAN=ON -DATHRILL_ENABLE_HAKONIWA=ON`; the core's Hakoniwa PDU definition must provision all configured CAN channels. `HAKONIWA_PDU_REGISTRY_DIR` selects the sibling PDU registry checkout.
 
+### Speed: batches and the JIT
+
+Between two events of the devices the CPU runs up to 8192 instructions without a tick of the devices. The clocks and the
+output stay the same. `DEBUG_FUNC_MAX_BATCH_CLOCKS 1` in the device configuration goes back to one tick for each instruction.
+
+With [sljit](https://github.com/zherczeg/sljit) beside this repository, at commit 23d64b7, the build has a JIT:
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DATHRILL_SLJIT_DIR="$PWD/../sljit"
+```
+
+It is off until the device configuration has `DEVICE_CONFIG_RH850_JIT 1`. It does not run while the MPU is on, or with
+more than one core.
+
 ## Several machines and the RH850 CPU module
 
 On macOS and Linux, this also builds the loadable CPU module.

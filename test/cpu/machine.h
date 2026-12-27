@@ -50,7 +50,7 @@ enum { ROM_SIZE = 4096, RAM_BASE = 0x10000, RAM_SIZE = 1024, ENTRY = 0x100 };
 
 typedef struct {
     CpuCoreType cpu;
-    uint64 clock, device_clock;
+    uint64 clock, device_clock, fpi_clock;
     uint32 pll, link_count;
     uint16 rom[ROM_SIZE / 2];
     uint8 ram[RAM_SIZE];
@@ -83,6 +83,7 @@ void batch(const State *initial, unsigned limit, Result *result);
 void jit(const State *initial, unsigned limit, Result *result);
 Batch jit_batch(const State *warm, const State *initial, uint64 max_clocks);
 #endif
+uint64 batch_after_first(const State *initial, uint64 max_clocks);
 Batch one_batch(const State *initial, uint64 max_clocks);
 const char *difference(const Result *a, const Result *b);
 void check_comparison(const State *initial);

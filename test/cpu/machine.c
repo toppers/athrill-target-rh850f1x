@@ -64,6 +64,14 @@ Std_ReturnType cpuemu_get_devcfg_value(const char *key, uint32 *value)
 
 MpuAddressMapType mpu_address_map;
 static State live;
+
+int intc_raise_exception(CoreIdType id, ExceptionIdType type)
+{
+    if (type != ExceptionId_FPI) abort();
+    live.fpi_clock = live.clock;
+    return 0;
+}
+
 static CpuCoreType *const cpu = &virtual_cpu.cores[0];
 unsigned executions[OP_EXEC_TABLE_NUM];
 
@@ -77,7 +85,6 @@ void intc_clr_ei(CoreIdType id) {}
 void intc_clr_fe(CoreIdType id) {}
 void intc_cancel_fpi(CoreIdType id) {}
 void intc_cpu_trigger_interrupt(CoreIdType id, int number) { abort(); }
-int intc_raise_exception(CoreIdType id, ExceptionIdType type) { abort(); }
 void device_add_athrill_exdev(void *device, void *region, void *library) { abort(); }
 
 static void map_region(unsigned index, MpuAddressRegionEnumType type,
@@ -211,6 +218,7 @@ static void run_batches(const State *initial, unsigned limit, Result *result)
     result->error = STD_E_OK;
     while (result->steps < limit && !cpu->core.is_halt && result->error == STD_E_OK) {
         uint64 executed = 0;
+        virtual_cpu.target_state.devices_need_tick[0] = FALSE;
         result->error = cpu_supply_clocks_for(&virtual_cpu, 0, limit - result->steps, &live.clock, &executed);
         if (executed == 0 || executed > limit - result->steps) {
             fprintf(stderr, "Invalid batch count %llu with %u remaining\n",
@@ -252,6 +260,7 @@ static Batch run_once(const State *initial, uint64 max_clocks)
 {
     Batch result = {0};
     restore(initial);
+    virtual_cpu.target_state.devices_need_tick[0] = FALSE;
     result.error = cpu_supply_clocks_for(&virtual_cpu, 0, max_clocks, &live.clock, &result.executed);
     result.clock = live.clock - initial->clock;
     result.pc = cpu->core.reg.pc;
@@ -267,6 +276,19 @@ Batch one_batch(const State *initial, uint64 max_clocks)
     Batch result = run_once(initial, max_clocks);
     use_cache(FALSE);
     return result;
+}
+
+/* As the core does it: one instruction after the tick, then a batch. Returns the length of the batch. */
+uint64 batch_after_first(const State *initial, uint64 max_clocks)
+{
+    uint64 executed = 0;
+    use_cache(TRUE);
+    restore(initial);
+    live.clock++;
+    cpu_supply_clock_for(&virtual_cpu, 0);
+    cpu_supply_clocks_for(&virtual_cpu, 0, max_clocks, &live.clock, &executed);
+    use_cache(FALSE);
+    return executed;
 }
 
 #ifdef ATHRILL_ENABLE_JIT
@@ -321,6 +343,7 @@ const char *difference(const Result *a, const Result *b)
     if (x->cpu.elaps != y->cpu.elaps) return "elaps";
     if (x->clock != y->clock) return "clock";
     if (x->device_clock != y->device_clock) return "device clock";
+    if (x->fpi_clock != y->fpi_clock) return "FPI clock";
     if (memcmp(x->ram, y->ram, sizeof x->ram)) return "RAM";
     if (memcmp(x->rom, y->rom, sizeof x->rom)) return "ROM";
     if (x->pll != y->pll) return "PLLS";

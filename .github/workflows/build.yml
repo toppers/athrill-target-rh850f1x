@@ -37,6 +37,14 @@ jobs:
           ref: faae96b9f9ee930e34b2cf1f907a005fb9ea4529
           path: athrill-device
 
+      # For the JIT, the commit the other targets use
+      - name: Checkout sljit
+        uses: actions/checkout@v4
+        with:
+          repository: zherczeg/sljit
+          ref: 23d64b71b8f5fa51d774a01459770f7e1b68d371
+          path: sljit
+
       - name: Install libyaml
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libyaml-dev
 
@@ -47,11 +55,20 @@ jobs:
           cmake --build build --parallel
           ctest --test-dir build --output-on-failure
 
+      - name: Build and test with the JIT
+        working-directory: athrill-target-rh850f1x
+        run: |
+          cmake -S . -B build-jit -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
+            -DATHRILL_SLJIT_DIR="$GITHUB_WORKSPACE/sljit"
+          cmake --build build-jit --parallel
+          ctest --test-dir build-jit --output-on-failure
+
       - name: Build and test several machines with CAN
         working-directory: athrill-target-rh850f1x
         run: |
           cmake -S . -B build-machines -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
             -DATHRILL_ENABLE_MROS=OFF -DATHRILL_ENABLE_MULTI_INSTANCE=ON \
-            -DATHRILL_BUILD_CPU_MODULE=ON -DRH850_ENABLE_DEVICE_BUS_CAN=ON
+            -DATHRILL_BUILD_CPU_MODULE=ON -DRH850_ENABLE_DEVICE_BUS_CAN=ON \
+            -DATHRILL_SLJIT_DIR="$GITHUB_WORKSPACE/sljit"
           cmake --build build-machines --parallel
           ctest --test-dir build-machines --output-on-failure

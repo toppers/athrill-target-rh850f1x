@@ -74,7 +74,7 @@ bool cpu_has_permission(CoreIdType core_id, MpuAddressRegionEnumType region_type
 	TargetMpuAccessType mpu_access_type;
 
 	if (region_type == DEVICE) {
-		virtual_cpu.target_state.device_accessed[core_id] = TRUE;
+		virtual_cpu.target_state.devices_need_tick[core_id] = TRUE;
 	}
 	switch (access_type) {
 	case CpuMemoryAccess_READ:
@@ -364,15 +364,6 @@ static Std_ReturnType cpu_step(CpuType *cpu, CoreIdType core_id, CachedOperation
 	return STD_E_OK;
 }
 
-Std_ReturnType cpu_supply_clock_for(CpuType *cpu, CoreIdType core_id)
-{
-	return cpu_step(cpu, core_id, virtual_cpu_get_cached_code(cpu->cores[core_id].core.reg.pc));
-}
-
-Std_ReturnType cpu_supply_clock(CoreIdType core_id)
-{
-	return cpu_supply_clock_for(&virtual_cpu, core_id);
-}
 
 /* After these, an interrupt may be accepted that was held before: the devices need a tick. */
 static bool may_accept_interrupt(OpCodeId code_id)
@@ -395,37 +386,56 @@ static bool may_accept_interrupt(OpCodeId code_id)
 	}
 }
 
+/* One instruction. Afterwards devices_need_tick says whether the next one has to wait for the devices. */
+Std_ReturnType cpu_supply_clock_for(CpuType *cpu, CoreIdType core_id)
+{
+	const uint32 pc = cpu->cores[core_id].core.reg.pc;
+	CachedOperationCodeType *cached_code = virtual_cpu_get_cached_code(pc);
+	std_bool *devices_need_tick = &cpu->target_state.devices_need_tick[core_id];
+	Std_ReturnType err;
+
+	*devices_need_tick = FALSE;
+	err = cpu_step(cpu, core_id, cached_code);
+	/* without the cache the instruction is not known here */
+	if ((err != STD_E_OK) || (cached_code == NULL)
+		|| may_accept_interrupt(cached_code->codes[pc - cached_code->code_start_addr].code_id)) {
+		*devices_need_tick = TRUE;
+	}
+	return err;
+}
+
+Std_ReturnType cpu_supply_clock(CoreIdType core_id)
+{
+	return cpu_supply_clock_for(&virtual_cpu, core_id);
+}
+
+/* Goes on after cpu_supply_clock_for(). It runs nothing when that instruction already needs the devices. */
 Std_ReturnType cpu_supply_clocks_for(CpuType *cpu, CoreIdType core_id, uint64 max_clocks, uint64 *clock, uint64 *executed)
 {
 	const TargetCoreType *core = &cpu->cores[core_id].core;
-	std_bool *device_accessed = &cpu->target_state.device_accessed[core_id];
+	std_bool *devices_need_tick = &cpu->target_state.devices_need_tick[core_id];
 	Std_ReturnType err = STD_E_OK;
 	uint64 n = 0U;
-	bool go_on = TRUE;
 #ifdef ATHRILL_ENABLE_JIT
+	bool go_on = TRUE;
 	bool try_jit = TRUE;
 #endif
 
-	*device_accessed = FALSE;
-	while (go_on && (n < max_clocks) && (core->is_halt == FALSE)) {
+	while ((*devices_need_tick == FALSE) && (n < max_clocks) && (core->is_halt == FALSE)) {
 #ifdef ATHRILL_ENABLE_JIT
 		if (try_jit) {
 			uint64 count = rh850_jit_run(cpu, core_id, max_clocks - n, clock, &err,
 					&go_on, &try_jit, may_accept_interrupt);
 			if (count) {
 				n += count;
+				if (!go_on) *devices_need_tick = TRUE;
 				continue;
 			}
 		}
 #endif
-		const uint32 pc = core->reg.pc;
-		CachedOperationCodeType *cached_code = virtual_cpu_get_cached_code(pc);
 		(*clock)++;
 		n++;
-		err = cpu_step(cpu, core_id, cached_code);
-		/* without the cache the instruction is not known here */
-		go_on = (err == STD_E_OK) && (*device_accessed == FALSE) && (cached_code != NULL)
-			&& !may_accept_interrupt(cached_code->codes[pc - cached_code->code_start_addr].code_id);
+		err = cpu_supply_clock_for(cpu, core_id);
 	}
 	*executed = n;
 	return err;

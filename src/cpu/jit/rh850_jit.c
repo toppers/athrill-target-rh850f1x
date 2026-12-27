@@ -126,7 +126,7 @@ static int execute(void *cpu, void *context, const void *arg)
         return -1;
     }
 
-    ctx->stop = virtual_cpu.target_state.device_accessed[core->core_id] || core->is_halt;
+    ctx->stop = virtual_cpu.target_state.devices_need_tick[core->core_id] || core->is_halt;
     return 0;
 }
 
@@ -292,7 +292,7 @@ static int extension(void *cpu, void *context, const void *arg)
         return -1;
     }
     ctx->high = (uint32)high << 16;
-    ctx->stop = virtual_cpu.target_state.device_accessed[core->core_id];
+    ctx->stop = virtual_cpu.target_state.devices_need_tick[core->core_id];
     return 0;
 }
 

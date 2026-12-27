@@ -117,13 +117,17 @@ struct Rh850JitState;	/* cpu/jit/rh850_jit.h */
 
 /* What belongs to one machine beside the registers of its cores: virtual_cpu.target_state */
 #define ATHRILL_TARGET_CPU_CONTEXT
+/* the most instructions without a tick of the devices */
+#ifndef ATHRILL_TARGET_BATCH_CLOCKS
+#define ATHRILL_TARGET_BATCH_CLOCKS	8192U
+#endif
 #define ATHRILL_TARGET_DEVICE_CONTEXT
 typedef struct TargetCpuState {
 	OpDecodedCodeType	decoded_code[CPU_CONFIG_CORE_NUM];
 	Rh850DeviceStateType	device;
 	struct Rh850JitState	*jit[CPU_CONFIG_CORE_NUM];	/* NULL: the interpreter */
 	uint32					link_count;
-	std_bool				device_accessed[CPU_CONFIG_CORE_NUM];	/* since cpu_supply_clocks_for() cleared it */
+	std_bool				devices_need_tick[CPU_CONFIG_CORE_NUM];	/* no further instruction before it */
 } TargetCpuStateType;
 
 #endif /* _CPU_CONFIG_H_ */
