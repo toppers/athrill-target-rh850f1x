@@ -262,6 +262,23 @@ def process(args, root):
     assert result.stderr.endswith(b"ABBBBBBBBBBBBBB"), result
 
 
+def lifetime(args, root):
+    """The JIT of a machine lives as long as the machine: once and again, through a reset, and beside another machine."""
+    groups = []
+    # A loop of 100 rounds, then a jump out of the memory map
+    fault = elf(mov(100, 6) + struct.pack("<HH", (6 << 11) | (0x12 << 5) | 31, 0xfd80 | (7 << 4) | 10)
+                + mov(0x10000000) + bytes.fromhex("6100"))
+    for name, program, clocks, jit, divider in (
+            ("off", counting_program(1003), 30000, 0, 1), ("on", counting_program(1003), 30000, 1, 1),
+            ("long", counting_program(9001), 20000000, 1, 1), ("invalid", counting_program(1003), 30000, 1, 0),
+            ("fault", fault, 30000, 1, 1)):
+        group = machine(root, name, args.memory, program, clocks, divider)
+        config = group[group.index("-d") + 1]
+        config.write_text(config.read_text() + f"DEVICE_CONFIG_RH850_JIT {jit}\n")
+        groups.append(group)
+    subprocess.run([args.lifetime, *(word for group in groups for word in group)], cwd=root, check=True, timeout=100)
+
+
 def batches(args, root):
     """The devices see the same clocks when many instructions run between two ticks, in the interpreter and in the JIT."""
     for period in (23, 67, 1003, 9001):
@@ -284,11 +301,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("host", type=Path)
     parser.add_argument("memory", type=Path)
-    parser.add_argument("case", choices=["console", "pair", "refusals", "mixed", "references", "process", "batches"])
-    for option in ("endpoint", "module", "stm32", "stm32-module", "device", "time-check", "reference"):
+    parser.add_argument("case", choices=["console", "pair", "refusals", "mixed", "references", "process", "batches",
+                                        "lifetime"])
+    for option in ("endpoint", "module", "stm32", "stm32-module", "device", "time-check", "reference", "lifetime"):
         parser.add_argument("--" + option, type=Path)
     args = parser.parse_args()
     cases = dict(console=console, pair=pair, refusals=refusals, mixed=mixed, references=references, process=process,
-                 batches=batches)
+                 batches=batches, lifetime=lifetime)
     with tempfile.TemporaryDirectory(dir=Path.cwd()) as directory:
         cases[args.case](args, Path(directory))

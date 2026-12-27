@@ -337,6 +337,17 @@ if(BUILD_TESTING)
             endif()
             add_test(NAME rh850-machines COMMAND ${_machine_test} pair ${_module_arg})
             add_test(NAME rh850-machine-refusals COMMAND ${_machine_test} refusals)
+            if(ATHRILL_ENABLE_JIT)
+                add_executable(rh850-jit-lifetime test/jit_lifetime.cpp test/jit_states.c)
+                athrill_rh850_configure_target(rh850-jit-lifetime)
+                target_include_directories(rh850-jit-lifetime PRIVATE
+                    $<TARGET_PROPERTY:athrill3,INCLUDE_DIRECTORIES>
+                    $<TARGET_PROPERTY:athrill_rh850_cpu,INCLUDE_DIRECTORIES>)
+                target_link_libraries(rh850-jit-lifetime PRIVATE ${_athrill_link})
+                add_test(NAME rh850-jit-lifetime COMMAND ${_machine_test} lifetime
+                    --lifetime $<TARGET_FILE:rh850-jit-lifetime>)
+                set_tests_properties(rh850-jit-lifetime PROPERTIES TIMEOUT 120)
+            endif()
             if(UNIX)
                 add_executable(rh850-console-test test/console.cpp)
                 athrill_rh850_configure_target(rh850-console-test)

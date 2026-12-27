@@ -29,6 +29,8 @@ test/exdev_test_abi.h
 test/exdev_test_device.c
 test/machines.py
 test/shared_library_test.c
+test/jit_lifetime.cpp
+test/jit_states.c
 test/insn/cases.txt
 test/insn/encodings.txt
 test/insn/exception_test.c
