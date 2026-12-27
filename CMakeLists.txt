@@ -9,6 +9,18 @@ get_filename_component(ATHRILL_SOURCE_DIR "${ATHRILL_SOURCE_DIR}" ABSOLUTE BASE_
 if(NOT EXISTS "${ATHRILL_SOURCE_DIR}/cmake/AthrillCore.cmake")
     message(FATAL_ERROR "Athrill core not found at ${ATHRILL_SOURCE_DIR}; set ATHRILL_SOURCE_DIR to the sibling core checkout")
 endif()
+# This target keeps its state in CpuType and may use the device bus. Look at
+# the source, since core v3.1.0 has neither and master has the same version.
+set(_rh850_core_state)
+if(EXISTS "${ATHRILL_SOURCE_DIR}/src/cpu/cpu.h")
+    file(STRINGS "${ATHRILL_SOURCE_DIR}/src/cpu/cpu.h" _rh850_core_state REGEX "TargetCpuStateType[ \t]+target_state")
+endif()
+if(NOT _rh850_core_state OR NOT EXISTS "${ATHRILL_SOURCE_DIR}/src/inc/athrill_device_bus.h")
+    message(FATAL_ERROR
+        "The Athrill core at ${ATHRILL_SOURCE_DIR} is too old for this target. "
+        "It needs the toppers/athrill master of 2026-12-27 (94b7bc86) or later; v3.1.0 is too old.")
+endif()
+unset(_rh850_core_state)
 set(_rh850_gdb_rsp_api "${ATHRILL_SOURCE_DIR}/src/debugger/rsp/gdb_rsp_target.h")
 if(WIN32 OR NOT UNIX)
     set(_rh850_gdb_rsp_default OFF)
@@ -42,38 +54,10 @@ set(ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE ON)
 set(ATHRILL_TARGET_HAS_CONSOLE_INPUT ON)
 include("${ATHRILL_SOURCE_DIR}/cmake/AthrillCore.cmake")
 
-# Athrill core version check.  The core does not export its version to CMake
-# yet, so read ATHRILL_CORE_VERSION from its entry source unless
-# AthrillCore.cmake already defines it.
-set(RH850_MIN_ATHRILL_CORE_VERSION "3.0.0"
-    CACHE STRING "Oldest Athrill core version this target is tested with")
-if(NOT DEFINED ATHRILL_CORE_VERSION)
-    foreach(_athrill_entry "${ATHRILL_SRC_DIR}/main/main.cpp" "${ATHRILL_SRC_DIR}/main/main.c")
-        if(EXISTS "${_athrill_entry}")
-            file(STRINGS "${_athrill_entry}" _athrill_version_line
-                REGEX "^#define[ \t]+ATHRILL_CORE_VERSION[ \t]+\"[0-9.]+\"")
-            if(_athrill_version_line)
-                string(REGEX REPLACE ".*\"([0-9.]+)\".*" "\\1"
-                    ATHRILL_CORE_VERSION "${_athrill_version_line}")
-                break()
-            endif()
-        endif()
-    endforeach()
-endif()
-if(NOT ATHRILL_CORE_VERSION)
-    message(WARNING "Athrill core version not found in ${ATHRILL_SOURCE_DIR}")
-elseif(ATHRILL_CORE_VERSION VERSION_LESS RH850_MIN_ATHRILL_CORE_VERSION)
-    message(WARNING
-        "Athrill core ${ATHRILL_CORE_VERSION} at ${ATHRILL_SOURCE_DIR} is older than "
-        "${RH850_MIN_ATHRILL_CORE_VERSION}, the oldest version this target is tested with.")
-endif()
-# The cpp-branch API this target builds on (C++ entry point, address width).
-if(NOT DEFINED ATHRILL_MAIN_ENTRY_SOURCE OR NOT DEFINED ATHRILL_ADDRESS_WIDTH)
-    message(FATAL_ERROR
-        "The Athrill core at ${ATHRILL_SOURCE_DIR} lacks the cpp-branch CMake API "
-        "(ATHRILL_MAIN_ENTRY_SOURCE, ATHRILL_ADDRESS_WIDTH). "
-        "Check out toppers/athrill branch cpp there.")
-endif()
+# The version is only shown; the check above decides.
+file(STRINGS "${ATHRILL_SRC_DIR}/inc/athrill_version.h" ATHRILL_CORE_VERSION
+    REGEX "^#define[ \t]+ATHRILL_CORE_VERSION[ \t]+\"[0-9.]+\"")
+string(REGEX REPLACE ".*\"([0-9.]+)\".*" "\\1" ATHRILL_CORE_VERSION "${ATHRILL_CORE_VERSION}")
 set(ATHRILL_TARGET_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
 option(ATHRILL_ENABLE_EXDEV "Enable external device loading" ON)
@@ -379,7 +363,7 @@ if(BUILD_TESTING)
     endif()
 endif()
 message(STATUS "Athrill source: ${ATHRILL_ROOT}")
-message(STATUS "Athrill core version: ${ATHRILL_CORE_VERSION} (minimum ${RH850_MIN_ATHRILL_CORE_VERSION})")
+message(STATUS "Athrill core version: ${ATHRILL_CORE_VERSION}")
 message(STATUS "Athrill target: RH850F1X")
 message(STATUS "Athrill EXDEV: ${ATHRILL_ENABLE_EXDEV}")
 message(STATUS "Athrill mROS: ${ATHRILL_ENABLE_MROS}")

@@ -13,14 +13,14 @@ jobs:
         with:
           path: athrill-target-rh850f1x
 
-      # The Athrill core is pinned to the commit of tag v3.1.0, as in
-      # .devcontainer/post-create.sh. (A same-name core branch is not used:
-      # this branch is named cpp, and so is the core's development branch.)
+      # A commit of the core's master, as in .devcontainer/post-create.sh:
+      # v3.1.0 is too old and no later tag exists yet. Use the tag of the
+      # next core release here when it is out.
       - name: Select Athrill core
         id: athrill_ref
         run: |
-          echo "ref=ed4edd6e7dbcc624dd7bce4d19b471ab27db2ffa" >> "$GITHUB_OUTPUT"
-          echo "name=v3.1.0" >> "$GITHUB_OUTPUT"
+          echo "ref=94b7bc863d58d08f4bdafc982b347fa9bf0ad25b" >> "$GITHUB_OUTPUT"
+          echo "name=master" >> "$GITHUB_OUTPUT"
 
       - name: Checkout Athrill
         uses: actions/checkout@v4
@@ -29,9 +29,29 @@ jobs:
           ref: ${{ steps.athrill_ref.outputs.ref }}
           path: athrill
 
+      # For CAN between machines (main, no tag has the CAN frame functions yet)
+      - name: Checkout athrill-device
+        uses: actions/checkout@v4
+        with:
+          repository: hakoniwalab/athrill-device
+          ref: faae96b9f9ee930e34b2cf1f907a005fb9ea4529
+          path: athrill-device
+
+      - name: Install libyaml
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libyaml-dev
+
       - name: Build and test
         working-directory: athrill-target-rh850f1x
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
           cmake --build build --parallel
           ctest --test-dir build --output-on-failure
+
+      - name: Build and test several machines with CAN
+        working-directory: athrill-target-rh850f1x
+        run: |
+          cmake -S . -B build-machines -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
+            -DATHRILL_ENABLE_MROS=OFF -DATHRILL_ENABLE_MULTI_INSTANCE=ON \
+            -DATHRILL_BUILD_CPU_MODULE=ON -DRH850_ENABLE_DEVICE_BUS_CAN=ON
+          cmake --build build-machines --parallel
+          ctest --test-dir build-machines --output-on-failure

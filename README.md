@@ -4,7 +4,7 @@
 
 RH850F1x target for [Athrill](https://github.com/toppers/athrill).
 
-Since v1.0.0, this target builds `athrill3` with CMake and needs the `toppers/athrill` core v3.0.0 or later.
+Since v1.0.0, this target builds `athrill3` with CMake and a sibling checkout of the `toppers/athrill` core.
 Releases up to v0.A.2 were built with Makefiles and provided `athrill2`.
 
 ## Supported targets
@@ -19,15 +19,16 @@ Releases up to v0.A.2 were built with Makefiles and provided `athrill2`.
 
 - CMake 3.25 or later
 - A C and C++17 compiler (tested with GCC 13 on Ubuntu 24.04)
-- The `toppers/athrill` core v3.0.0 or later (configure warns about an older core); v3.1.0 or later for GDB remote debugging
+- The `toppers/athrill` core, master of 2026-12-27 (`94b7bc86`) or later. No tag has it yet: v3.1.0 is too old, and configure stops with a message.
 - Optional: Python 3 for `tools/hako.py`, and hakoniwa-core-pro and hakoniwa-pdu-registry for Hakoniwa CAN
 
 ## Build
 
-Check out this repository beside the `toppers/athrill` core checkout (v3.0.0 or later):
+Check out this repository beside the `toppers/athrill` core checkout:
 
 ```sh
-git clone -b v3.1.0 https://github.com/toppers/athrill.git
+git clone https://github.com/toppers/athrill.git
+git -C athrill checkout 94b7bc863d58d08f4bdafc982b347fa9bf0ad25b
 git clone https://github.com/toppers/athrill-target-rh850f1x.git
 cd athrill-target-rh850f1x
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -41,7 +42,7 @@ Hakoniwa CAN transport is optional and defaults off. Enable it with `-DRH850_ENA
 
 ## Several machines and the RH850 CPU module
 
-Build with a core that supports multiple machines. On macOS and Linux, this also builds the loadable CPU module.
+On macOS and Linux, this also builds the loadable CPU module.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
@@ -63,7 +64,7 @@ For another target’s `athrill3`, insert `--cpu build/athrill-cpu-rh850f1x.so` 
 
 ### CAN between machines
 
-`-DRH850_ENABLE_DEVICE_BUS_CAN=ON -DATHRILL_DEVICE_DIR=<athrill-device>` connects RS-CAN to the CAN bus of [athrill-device](https://github.com/hakoniwalab/athrill-device), which also builds `athrill_device_bus.so`. Neither the Hakoniwa core nor mROS is needed. The device configuration of each machine names the bus of a channel.
+`-DRH850_ENABLE_DEVICE_BUS_CAN=ON -DATHRILL_DEVICE_DIR=<athrill-device>` connects RS-CAN to the CAN bus of [athrill-device](https://github.com/hakoniwalab/athrill-device), which also builds `athrill_device_bus.so`. Neither the Hakoniwa core nor mROS is needed; its bus and the CAN tests need libyaml. The device configuration of each machine names the bus of a channel.
 
 ```text
 DEVICE_CPU_FREQ         160
@@ -85,13 +86,11 @@ build/athrill3 --device-bus athrill_device_bus.so --max-delay-usec 40 --bus-conf
 
 At the end the bus prints how many frames each machine sent and received. `DEVICE_CPU_FREQ` is in MHz and must match the clock the program was built for, since it decides the bit rate. A channel without a bus uses the mROS or Hakoniwa transport if the build has one and the configuration names its frames.
 
-See [multi-instance operation](https://github.com/toppers/athrill/blob/cpp/docs/multi-instance.md) for shared time and module options.
+See [multi-instance operation](https://github.com/toppers/athrill/blob/master/docs/multi-instance.md) for shared time and module options.
 
 ## GDB remote debugging
 
-On POSIX hosts, this target enables `ATHRILL_ENABLE_GDB_RSP` by default when the core provides the GDB RSP target
-adapter (core v3.1.0 or later). Without that adapter, it defaults OFF. Windows defaults
-to OFF. GDB reads the ELF using the `v850e3v5` architecture. The target exposes r0-r31, SEL0 system registers, and
+On POSIX hosts, this target enables `ATHRILL_ENABLE_GDB_RSP` by default. Windows defaults to OFF. GDB reads the ELF using the `v850e3v5` architecture. The target exposes r0-r31, SEL0 system registers, and
 PC for reading and writing. SEL1 and later banked registers, and VR0-VR31, are reported as unavailable.
 
 GDB setup, connection behavior, and core-side limitations are described in the [Athrill core configuration
