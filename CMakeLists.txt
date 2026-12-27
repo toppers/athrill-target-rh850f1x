@@ -243,6 +243,19 @@ if(ATHRILL_BUILD_CPU_MODULE)
 endif()
 
 if(BUILD_TESTING)
+    # The runner is one CPU without a machine; the instructions are the same source in both builds.
+    if(NOT ATHRILL_ENABLE_MULTI_INSTANCE)
+        add_executable(rh850-insn test/insn/runner.c)
+        target_include_directories(rh850-insn PRIVATE
+            $<TARGET_PROPERTY:athrill_rh850_cpu,INCLUDE_DIRECTORIES>
+            "${ATHRILL_TARGET_SOURCE_DIR}/device/intc" "${ATHRILL_TARGET_SOURCE_DIR}/device/intc/rh850f1k")
+        athrill_rh850_configure_target(rh850-insn)
+        target_link_libraries(rh850-insn PRIVATE ${_athrill_link})
+        add_test(NAME rh850-insn COMMAND rh850-insn
+            "${CMAKE_CURRENT_SOURCE_DIR}/test/insn/cases.txt"
+            "${CMAKE_CURRENT_SOURCE_DIR}/test/insn/known.txt")
+        set_tests_properties(rh850-insn PROPERTIES TIMEOUT 30)
+    endif()
     if(RH850_ENABLE_DEVICE_BUS_CAN)
         set(RH850_CAN_TEST_BUS_DIR "${ATHRILL_DEVICE_DIR}/src/bus"
             CACHE PATH "Directory containing the device bus sources for CAN tests")
@@ -277,6 +290,8 @@ if(BUILD_TESTING)
     add_test(NAME athrill-argument-parser COMMAND athrill-argument-parser-test)
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_FOUND)
+        add_test(NAME rh850-inventory COMMAND Python3::Interpreter
+            "${CMAKE_CURRENT_SOURCE_DIR}/test/insn/instructions.py")
         add_test(NAME athrill-hako-build-driver COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/test/test_hako.py")
     endif()
     if(Python3_FOUND)

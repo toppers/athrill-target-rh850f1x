@@ -22,6 +22,14 @@ test/exdev_test_abi.h
 test/exdev_test_device.c
 test/machines.py
 test/shared_library_test.c
+test/insn/cases.txt
+test/insn/encodings.txt
+test/insn/generate.py
+test/insn/instructions.py
+test/insn/known.txt
+test/insn/model.py
+test/insn/mutation_check.sh
+test/insn/runner.c
 test/test_hako.py
 
 params/rh850f1k/atk2-sc1/device_config.txt
