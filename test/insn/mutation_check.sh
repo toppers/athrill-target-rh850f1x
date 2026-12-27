@@ -83,17 +83,6 @@ restore() {
 	done
 }
 
-history() {
-	label=$1
-	shift
-	for commit in "$@"; do
-		git -C "$root" show --format= "$commit" -- src/cpu > "$work/revert.patch"
-		(cd "$src" && git apply -R -C1 "$work/revert.patch")
-	done
-	detect "$label"
-	restore
-}
-
 mutate() {
 	label=$1
 	file=$2
@@ -121,21 +110,27 @@ PY
 
 compile
 run > "$work/baseline.log"
-history issue22 145c692 0fcb36e
-history issue23 82bd069
-history issue24 86df112
-history issue25 9eea63b
-history issue26 8c7a583
-history issue27 241d3c7
-history issue28 e23bb65
-history issue29 457bee7
-history issue30 8ab1028
-history issue32 f628dd7
-
 arith=cpu_exec/op_exec_arithm
 logic=cpu_exec/op_exec_logic
 special=cpu_exec/op_exec_spec_rh850
 fpu=cpu_exec/op_exec_fpu
+load=cpu_exec/op_exec_load
+bit=cpu_exec/op_exec_bit
+mutate issue22 cpu_exec/op_exec_branch '((imm_high << 16U) | disp)' '(disp)'
+mutate issue23 "$logic" 'cpu->reg.pc += 4;' '' op_exec_bsw_12
+mutate issue24 "$load" 'op_sign_extend(15' 'op_zero_extend(15' op_exec_ldhu
+mutate issue25 "$load" 'op_zero_extend(4, disp)' 'op_zero_extend(3, disp)' op_exec_sldbu
+mutate issue26 cpu_exec/op_exec_load_rh850 '(addr + 4U)' 'addr' op_exec_ld_dw_14
+mutate issue27 "$arith" 'uint32 reg3 = ((cpu->decoded_code->type11.rfu << 1U) | cpu->decoded_code->type11.sub2) << 1U;' 'uint32 reg3 = ((cpu->decoded_code->type11.rfu << 1U) | cpu->decoded_code->type11.sub2);'
+mutate issue28-mulu "$arith" 'uint64 reg1_data = (uint32)cpu->reg.r[reg1];' 'uint64 reg1_data = cpu->reg.r[reg1];' op_exec_mulu
+mutate issue28-macu "$arith" 'return op_exec_mac_common(cpu, TRUE);' 'return op_exec_mac_common(cpu, FALSE);'
+mutate issue29 "$bit" '== schlr_search_bitval[search_bitval][(31 - i)]' '== search_bitval'
+mutate issue30-sub "$arith" '-((sint64)reg1_data)' '-reg1_data' op_exec_sub
+mutate issue30-subr "$arith" '-((sint64)reg2_data)' '-reg2_data' op_exec_subr
+mutate issue30-cmp "$arith" '-((sint64)reg1_data)' '-reg1_data' op_exec_cmp_1
+mutate issue30-sbf "$arith" '-((sint64)reg1_data), -((sint64)add_data)' '-reg1_data, -add_data' op_exec_sbf_11
+mutate issue30-caxi cpu_exec/op_exec_spec '-(sint64)(sint32)token' '-(sint32)token' op_exec_caxi
+mutate issue32 cpu_exec/op_exec_arithm_rh850 '(1U << (i - lsb))' '(1U << i)' op_exec_bins_9
 mutate add "$arith" 'result = reg2_data + reg1_data;' 'result = reg2_data - reg1_data;'
 mutate subr "$arith" 'result = reg1_data - reg2_data;' 'result = reg2_data - reg1_data;'
 mutate xor "$logic" 'result = cpu->reg.r[reg2] ^ cpu->reg.r[reg1];' 'result = cpu->reg.r[reg2] | cpu->reg.r[reg1];'
@@ -145,15 +140,15 @@ mutate load cpu_exec/op_exec_load 'cpu->reg.r[reg2] = data8;' 'cpu->reg.r[reg2] 
 mutate store cpu_exec/op_exec_store_rh850 'addr + 4U' 'addr + 8U'
 mutate link cpu_exec/op_exec_branch_rh850 'cpu->reg.r[reg3] = cpu->reg.pc + 4;' 'cpu->reg.r[reg3] = cpu->reg.pc + 2;'
 mutate mulh "$arith" 'result = (sint32)tmp1 * (sint32)tmp2;' 'result = (uint16)tmp1 * (sint32)tmp2;'
-mutate div "$arith" 'cpu->reg.r[reg2] = reg2_data / reg1_data;' 'cpu->reg.r[reg2] = reg2_data % reg1_data;' op_exec_div_common
+mutate div "$arith" 'cpu->r[reg3] = dividend % divisor;' 'cpu->r[reg3] = dividend / divisor;'
 mutate saturation cpu_exec/op_exec_sat 'result = op_satadd(&cpu->reg, cpu->reg.r[reg2], imm_data);' 'result = cpu->reg.r[reg2] + imm_data;'
-mutate stack "$special" 'addr = (*sp) - 4U;' 'addr = (*sp) - 8U;'
+mutate stack "$special" 'sp -= 4U;' 'sp -= 8U;' op_exec_pushsp_11
 mutate system "$special" 'cpu->reg.r[reg2] = *sysreg;' 'cpu->reg.r[reg2] = 0;'
 mutate return "$special" 'cpu->reg.pc = SYS_REG_FEPC_GET();' 'cpu->reg.pc = SYS_REG_EIPC_GET();' op_exec_feret_10
-mutate syscall "$special" 'eiic = 0x8000 + vector8;' 'eiic = 0x8000;'
-mutate float "$fpu" 'result_data.data = reg1_data.data + reg2_data.data;' 'result_data.data = reg1_data.data - reg2_data.data;' op_exec_addf_s_F
-mutate compare "$fpu" 'result_less = (reg2_data.data < reg1_data.data);' 'result_less = (reg2_data.data > reg1_data.data);' op_exec_cmpf_s_F
+mutate syscall "$special" '0x8000U + vector,' '0x8000U,' op_exec_syscall_10
+mutate float "$fpu" 'SINGLE(addf_s, ADDF_S)' 'SINGLE(addf_s, SUBF_S)'
+mutate maximum "$fpu" 'SINGLE(maxf_s, MAXF_S)' 'SINGLE(maxf_s, MINF_S)'
 mutate decode cpu_dec/op_parse_private 'optype->code_id = OpCodeId_NOP_1;' 'optype->code_id = OpCodeId_MOV_1;'
 compile
 run > "$work/restored.log"
-echo "All 28 mutations detected"
+echo "All 33 mutations detected"

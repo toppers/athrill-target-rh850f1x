@@ -167,6 +167,7 @@ static void private_cpu_reset(TargetCoreType *cpu)
 	*sysreg = ( ((cpu->core_id + 1) << 16) | 0x8000 );
 
 	private_sys_init();
+	cpu->decoded_code = &cpu->uncached_code;
 	cpu->is_halt = FALSE;
 	cpu->current_code_exception.is_code_exception = FALSE;
 	cpu->current_code_exception.exception_type = ExceptionId_Num;
@@ -193,11 +194,10 @@ void cpu_set_current_core(CoreIdType core_id)
 	return;
 }
 
-static Std_ReturnType cpu_supply_clock_not_cached(CpuType *cpu, CoreIdType core_id, CachedOperationCodeType *cached_code, uint32 inx)
+static Std_ReturnType cpu_supply_clock_not_cached(CpuCoreType *core, CachedOperationCodeType *cached_code, uint32 inx)
 {
 	int ret;
 	Std_ReturnType err;
-	CpuCoreType *core = &cpu->cores[core_id];
 	OpDecodedCodeType		*p_decoded_code;
 	OperationCodeType optype;
 	bool permission;
@@ -206,13 +206,13 @@ static Std_ReturnType cpu_supply_clock_not_cached(CpuType *cpu, CoreIdType core_
 		p_decoded_code = &cached_code->codes[inx].decoded_code;
 	}
 	else {
-		p_decoded_code = &cpu->target_state.decoded_code[core_id];
+		p_decoded_code = &core->core.uncached_code;
 	}
 	core->core.decoded_code = p_decoded_code;
 	/*
 	 * 命令取得する
 	 */
-	err = bus_get_pointer(core_id,
+	err = bus_get_pointer(core->core.core_id,
 			core->core.reg.pc,
 				(uint8**)&(core->core.current_code));
 	if (err != STD_E_OK) {
@@ -229,7 +229,7 @@ static Std_ReturnType cpu_supply_clock_not_cached(CpuType *cpu, CoreIdType core_
 		return STD_E_DECODE;
 	}
 
-	permission = cpu_has_permission(core_id,
+	permission = cpu_has_permission(core->core.core_id,
 			READONLY_MEMORY,
 			CpuMemoryAccess_EXEC,
 			core->core.reg.pc,
@@ -306,7 +306,7 @@ static Std_ReturnType cpu_step(CpuType *cpu, CoreIdType core_id, CachedOperation
 		inx = core->core.reg.pc - cached_code->code_start_addr;
 	}
 	if ((cached_code == NULL) || (cached_code->codes[inx].op_exec == NULL)) {
-		err = cpu_supply_clock_not_cached(cpu, core_id, cached_code, inx);
+		err = cpu_supply_clock_not_cached(core, cached_code, inx);
 		if (err != STD_E_OK) {
 			return err;
 		}

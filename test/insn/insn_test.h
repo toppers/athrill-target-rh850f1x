@@ -74,7 +74,7 @@ static uint8 *init_insn_machine(void)
 		TargetCoreType *core = &virtual_cpu.cores[i].core;
 		core->core_id = i;
 		virtual_cpu.target_state.device.intc.control[i].cpu = core;
-		core->decoded_code = &virtual_cpu.target_state.decoded_code[i];
+		core->decoded_code = &core->uncached_code;
 		rh850_core_mpu_init(core);
 	}
 	return mpu_address_set_rom_ram(MpuAddressGetType_RAM, 0, RAM_SIZE, NULL);
